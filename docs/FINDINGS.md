@@ -161,7 +161,27 @@ within noise. The per-joint ΔKS intervals are much tighter because they use eve
   −0.0012), the same failure mode as the feature-based refiners but much weaker. Occluded
   joints gain 7x more than visible ones (+0.0030 vs +0.0004). Largest per-joint gains: hips
   and knees.
-* Training-seed variation: SEEDS_RESULT
+* **Training-seed variation.** The refiner was retrained with seeds 22 and 23 using the same
+  config (`tools/analysis/seed_summary.py`, `results/seed_summary.json`,
+  `results/selector_eval_seed2{2,3}.json`). The base model is the same frozen RTMPose-s in
+  every run, AP 0.7332.
+
+  | ΔAP vs base | seed 21 | seed 22 | seed 23 | mean ± sd |
+  |---|---|---|---|---|
+  | all 17 joints, own gate | +0.0022 | +0.0021 | +0.0021 | +0.0021 ± 0.0000 |
+  | in-graph selector (trained once, on seed 21's refiner), K = 3 | +0.0022 | +0.0021 | +0.0019 | +0.0021 ± 0.0002 |
+  | in-graph selector, K = 5 | +0.0018 | +0.0021 | +0.0016 | +0.0018 ± 0.0003 |
+  | GBM selector + learned gate (cross-fitted per seed), K = 3 | +0.0021 | +0.0015 | +0.0015 | +0.0017 ± 0.0004 |
+  | GBM selector + own gate, K = 3 | +0.0014 | +0.0015 | +0.0014 | +0.0014 ± 0.0000 |
+  | largest spread + own gate, K = 3 | +0.0005 | +0.0001 | +0.0001 | +0.0002 ± 0.0003 |
+
+  The refiner's gain is stable across seeds. The selection result is stable too: the learned
+  selector keeps about 90–100% of the all-joints gain at K = 3, and spread selection keeps
+  almost none of it. The seed-21 GBM learned-gate number (+0.0021, shown in the table
+  above) is at the top of its range across seeds; the seed mean is +0.0017. The in-graph
+  selector was trained only against seed 21's refiner, yet it transfers unchanged to the
+  other two refiners, so it learns properties of RTMPose-s's errors rather than of one
+  particular refiner.
 
 ### 5.2 Detector boxes
 
