@@ -1,6 +1,6 @@
 # Findings
 
-All numbers: COCO val2017 (6,352 people), flip test, protocol in `docs/PROTOCOL.md`.
+All numbers: COCO val2017 (6,352 people), flip test unless stated (the deployable pipeline, §6, has none), protocol in `docs/PROTOCOL.md`.
 "Verified" = produced by the scripts named in each section; single training seed unless
 stated. ΔKS = mean change of per-joint OKS over all labelled joints, 95% CI from an
 image-level bootstrap.

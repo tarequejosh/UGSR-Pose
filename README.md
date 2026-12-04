@@ -9,8 +9,10 @@ selected joints**.
 > **Research status (Dec 2026): read `docs/FINDINGS.md` first.** The experiments changed
 > the method. In short:
 > * refiners that re-read RTMPose-s's own features never beat RTMPose-s (4 variants);
-> * a refiner that reads **new high-resolution pixels** around a joint does help
->   (`PatchRefiner`, +0.0021 AP at K = 3 on COCO val2017, GT boxes);
+> * a refiner that reads **new high-resolution pixels** around a joint does help, a little
+>   (`PatchRefiner`, +0.0022 AP at K = 3 on COCO val2017, GT boxes, approx. 95% CI
+>   [+0.0005, +0.0038]; +0.0014 with detector boxes; +0.0012 in the exported, no-flip
+>   deployable pipeline, which matches PyTorch through onnxruntime);
 > * the joints worth refining are **not** the most uncertain ones: 70% of the joints chosen
 >   by SimCC spread are unlabelled (out of frame / fully hidden); a small learned
 >   "refinability" selector, trained on train2017, gets ~91% of the all-joints gain at K = 3;
@@ -26,7 +28,7 @@ frame ─► person box ─► RTMPose-s (published, frozen) ─► 17 joints + 
    │                                                         │
    │                                   learned selector: pick K joints per person
    │                                                         │
-   └─► 64x64 patch at 2x resolution around each selected joint (cut from the frame)
+   └─► person crop at 2x resolution ─► 64x64 patch around each selected joint
                          │
               PatchRefiner (RTMPose-s stem+stage1, FiLM, soft-argmax, log_b/log_b0)
                          │

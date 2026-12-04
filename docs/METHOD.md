@@ -10,7 +10,7 @@ flowchart LR
     C1 --> R[RTMPose-s<br/>CSPNeXt + SimCC head<br/>frozen, 0.68 GFLOPs]
     R --> J[17 coarse joints<br/>score, SimCC spread]
     J --> S{select K joints<br/>per person<br/>TopK}
-    S -->|K selected| P[64x64 patch per joint<br/>at 2x input resolution<br/>cut from the frame]
+    S -->|K selected| P[64x64 patch per joint<br/>at 2x input resolution<br/>from a 2x person crop]
     F --> P
     P --> E[stem + stage 1 of RTMPose-s<br/>fine-tuned copy<br/>0.018 GFLOPs / joint]
     J -->|joint id, signals,<br/>skeleton neighbours| M[FiLM]
