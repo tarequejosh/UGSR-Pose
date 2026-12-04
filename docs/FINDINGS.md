@@ -1,0 +1,187 @@
+# Findings
+
+All numbers: COCO val2017 (6,352 people), flip test, protocol in `docs/PROTOCOL.md`.
+"Verified" = produced by the scripts named in each section; single training seed unless
+stated. ΔKS = mean change of per-joint OKS over all labelled joints, 95% CI from an
+image-level bootstrap.
+
+## 1. Baseline and the accuracy–compute curve (verified)
+
+`tools/analysis/baseline_table.py`, `tools/analysis/complexity.py`; official OpenMMLab
+weights, no refinement.
+
+| Model | GFLOPs | Params | AP (GT boxes) | AP50 | AP75 | KS all | KS occluded | AP (detector boxes) |
+|---|---|---|---|---|---|---|---|---|
+| RTMPose-t | 0.359 | 3.34 M | 0.6976 | 0.9056 | 0.7755 | 0.8565 | 0.6551 | 0.6802 |
+| RTMPose-s | 0.682 | 5.47 M | 0.7332 | 0.9167 | 0.8081 | 0.8740 | 0.6836 | 0.7139 |
+| RTMPose-m | 1.929 | 13.59 M | 0.7662 | 0.9267 | 0.8403 | 0.8882 | 0.7139 | 0.7465 |
+
+Between RTMPose-s and -m, accuracy grows by about **+0.026 AP per extra GFLOP**. A
+refinement method that adds ΔF GFLOPs to RTMPose-s is only worth it if it gains more than
+≈ 0.026·ΔF AP; otherwise a larger model is the better use of the computation.
+
+## 2. Per-joint uncertainty (Component B, verified)
+
+`tools/analysis/uncertainty_eval.py`; failure = per-joint OKS < 0.5 (7.2% of 68,215
+labelled joints).
+
+| Signal | Failure AUROC | Spearman vs error | AURC ↓ | ECE (cross-fitted Platt) |
+|---|---|---|---|---|
+| RTMPose confidence | 0.891 | 0.653 | 0.0314 | 0.0059 |
+| SimCC spread (image px) | 0.758 | 0.210 | 0.0461 | 0.0126 |
+| SimCC spread / person size | **0.894** | 0.565 | 0.0335 | 0.0163 |
+| Learned error predictor (cheap features, cross-fitted) | 0.878 | **0.681** | **0.0304** | **0.0055** |
+| (oracle / random AURC) | | | 0.0211 / 0.0715 | |
+
+* Uncertainty detects wrong joints well, but **no signal is clearly better than RTMPose's
+  own confidence** for ranking. The spread only works once it is normalised by person
+  size (in the 256x192 crop it already is; in image pixels it mostly measures person size).
+* Top-K selection uses only the ranking *within a person*, so calibration does not affect
+  it; calibration matters only for threshold-based selection and for reporting.
+* MC-Dropout and evidential heads were not re-run here: they cost extra passes or extra
+  training, and the earlier UA-Pose study on the same models found the SimCC spread at
+  least as good as a trained head and 20-pass MC-Dropout (`ugsr_head.py` docstring).
+
+## 3. Refining from RTMPose-s's own features does not work (verified, negative)
+
+5 epochs each, refiner only, K = 3 most uncertain joints, GT boxes.
+
+| Refiner | AP | KS occluded | ΔKS on refined joints |
+|---|---|---|---|
+| none (RTMPose-s) | 0.7331 | 0.6836 | — |
+| stride-8 patch MLP, trained on all joints | 0.7329 | 0.6808 | −0.0038 |
+| same, trained on the 3 most uncertain joints | 0.7329 | 0.6817 | −0.0038 |
+| + reach (±64 px) + gate (log_b < log_b0) | 0.7331 | 0.6824 | −0.0025 |
+| stride-4 features + gate | 0.7331 | 0.6822 | −0.0027 |
+
+Diagnosis (`tools/analysis/diag_refine.py`, `tools/analysis/oracle_candidates.py`):
+* Near-correct joints (error < 10% of person size, where OKS is most sensitive) get slightly
+  worse; gross errors (≥ 20%, 19% of the selected joints, mean 50% of person size) shrink by
+  only ~4%. Gross errors are wrong limbs / left-right swaps / guessed hidden joints, not
+  local localisation errors.
+* RTMPose's own alternative SimCC peaks hardly help: an oracle choosing among the top-2 x/y
+  peaks and the left/right partner reaches KS 0.815 vs 0.803 for random-direction decoys at
+  the same distances (RTMPose's argmax: 0.749), i.e. little real information.
+* The frozen features have already been decoded into RTMPose's sub-pixel prediction; a
+  small head on the same features has nothing new to read.
+
+## 4. A higher-resolution second look carries new information, and the joints that benefit are not the uncertain ones (verified)
+
+`tools/analysis/collect_zoom.py`, `eval_policies.py`, `learned_policy.py`. For a joint, crop
+the original image around RTMPose's prediction with a box `z` × the person box, run the
+same RTMPose-s on it (1/z more pixels per body part), read off that joint.
+
+Hand-made gate ("keep the zoomed answer if its spread is smaller"), tuned on the dev half
+and reported on the test half: **no gain** for any selection rule (best: −0.0001 AP).
+
+Learned selector + learned gate (gradient-boosted trees, cross-fitted), zoom 0.6
+(chosen before seeing results), full val2017 from out-of-fold halves; base AP 0.7332:
+
+| Selection (gate: learned) | K = 1 | K = 3 | K = 5 | K = 17 |
+|---|---|---|---|---|
+| random | 0.7333 | 0.7343 | 0.7361 | — |
+| lowest confidence | 0.7337 | 0.7345 | 0.7364 | — |
+| largest spread (uncertainty) | 0.7337 | 0.7340 | 0.7346 | 0.7389 (all joints) |
+| **learned "refinability"** | **0.7342** | **0.7363** | **0.7379** | — |
+| oracle (ceiling) | 0.7435 | 0.7489 | 0.7485 | — |
+
+ΔKS (95% CI), K = 3: learned +0.0017 [+0.0014, +0.0020]; spread +0.0010 [+0.0007, +0.0012];
+confidence +0.0011 [+0.0008, +0.0013]; random +0.0007 [+0.0005, +0.0009].
+
+Controls and ablations:
+* **Re-centring without zooming (z = 1.0)** gives nothing (learned K = 3: 0.7330; all joints:
+  0.7328): the gain comes from the extra resolution, not from a second look as such.
+* Zoom level (learned/learned): z = 0.75 → 0.7350 (K = 3), 0.7364 (all); z = 0.45 → 0.7355
+  (K = 3), 0.7391 (K = 5), 0.7391 (all).
+* With learned selection, K = 3 recovers 56% and K = 5 recovers 82% of the gain of
+  re-looking at all 17 joints.
+* Selecting the most *uncertain* joints is no better than random or confidence; at K = 3–5
+  it is the worst of the three. Uncertainty tells where RTMPose is wrong, not where a
+  second look helps (many uncertain joints are hidden or ambiguous, and stay so at higher
+  resolution).
+
+Cost: each zoomed look is a full RTMPose-s pass, so K = 3 costs 4 × 0.68 = 2.7 GFLOPs per
+person, more than RTMPose-m (1.93 GFLOPs, AP 0.7662). **As a method the zoomed second look
+is dominated by model scaling.** It is used here as evidence that higher-resolution pixels
+around selected joints contain information RTMPose-s misses.
+
+## 5. Selective high-resolution patch refiner (the proposed method)
+
+`configs/ugsr_rtmpose_s_coco_256x192_patch.py`, trained 6 epochs on COCO train2017
+(refiner only, seed 21), evaluated at the last epoch. For each refined joint: a 64x64 patch
+at 2x the input resolution, RTMPose-s stem + stage 1 (fine-tuned copy), FiLM conditioning
+on joint id / signals / skeleton neighbours, soft-argmax heatmap, Laplace log_b / log_b0.
+**0.020 GFLOPs and 0.11 M parameters per refined joint** (`results/complexity.json`).
+
+### 5.1 Accuracy (GT boxes, flip test, full val2017; base AP 0.7332)
+
+Selection rules × gates (`tools/analysis/learned_policy.py --cache results/cache/zoom_patch_gt.npz --zoom 0`;
+"own" = the refiner's gate log_b < log_b0; "learned" = cross-fitted gradient-boosted gate):
+
+| Selection | gate | K = 1 | K = 2 | K = 3 | K = 5 | K = 8 | K = 17 |
+|---|---|---|---|---|---|---|---|
+| random | own | 0.7332 | 0.7332 | 0.7333 | 0.7336 | 0.7336 | |
+| lowest confidence | own | 0.7331 | 0.7331 | 0.7332 | 0.7337 | 0.7353 | |
+| largest spread | own | 0.7335 | 0.7335 | 0.7337 | 0.7338 | 0.7353 | 0.7353 (all) |
+| **learned refinability** | own | 0.7334 | 0.7338 | 0.7346 | 0.7353 | 0.7353 | |
+| **learned refinability** | learned | 0.7334 | **0.7345** | **0.7353** | **0.7353** | 0.7354 | |
+| largest spread | learned | 0.7335 | 0.7332 | 0.7333 | 0.7338 | 0.7353 | 0.7354 (all) |
+| oracle (ceiling) | learned | 0.7386 | 0.7397 | 0.7388 | 0.7380 | 0.7369 | |
+
+Per-joint ΔKS (95% CI), K = 3: learned/learned +0.0006 [+0.0004, +0.0008];
+spread/own +0.0001 [−0.0001, +0.0002]; confidence/own +0.0000 [−0.0001, +0.0001];
+random/own +0.0002 [+0.0001, +0.0003]. All 17 joints: +0.0007 [+0.0005, +0.0010].
+
+* With learned selection, **K = 3 recovers ~91% of the gain of refining all 17 joints**
+  (+0.0021 vs +0.0023 AP) at 18% of the refinement cost. Selection by uncertainty (spread)
+  or confidence recovers almost none of it at K ≤ 5.
+* Reason (`tools/analysis/refiner_breakdown.py`): **70% of the joints chosen by spread (68%
+  by confidence) are unlabelled in COCO** (v = 0: out of frame or fully hidden), versus 37%
+  of all joints. The model is rightly uncertain about them, but refining them cannot help
+  (and cannot be scored). The learned selector picks more labelled occluded joints
+  (9.9% vs 7.7%) and chooses better among labelled joints.
+* Where it helps: RTMPose errors of 20–40% of person size (ΔKS +0.022 with the gate), 10–20%
+  (+0.0025) and > 40% (+0.007); it slightly hurts near-correct joints (< 10%: −0.0002 to
+  −0.0012), the same failure mode as the feature-based refiners but much weaker. Occluded
+  joints gain 7x more than visible ones (+0.0030 vs +0.0004). Largest per-joint gains: hips
+  and knees.
+* Training-seed variation: SEEDS_RESULT
+
+### 5.2 Detector boxes
+
+DET_RESULT
+
+### 5.3 Is it worth the computation?
+
+| Pipeline | GFLOPs / person | AP (GT boxes) | CPU latency, 4 people (ms) | GPU eager latency, 4 people (ms) |
+|---|---|---|---|---|
+| RTMPose-t | 0.359 | 0.6976 | 16.7 | 4.1 |
+| RTMPose-s | 0.682 | 0.7332 | 21.5 | 4.6 |
+| RTMPose-s + patch, learned K = 3 | 0.742 | 0.7353 | 31.5 | 7.1 |
+| RTMPose-s + patch, all 17 | 1.023 | 0.7354 | 37.6 | 7.2 |
+| RTMPose-s + zoomed look, K = 3 | 2.728 | 0.7363 | 79.0 | 11.7 |
+| RTMPose-m | 1.929 | 0.7662 | 36.8 | 6.0 |
+
+Latency: `tools/analysis/benchmark_e2e.py`, frame 1280x720 already on the device, person
+crops + model + selection + patches + refiner + gate, no detector, no flip, batch of 4
+people, median of 40 (CPU, 20 threads) / 200 (GPU, RTX 5060, eager PyTorch fp32) runs.
+**Desktop measurements, not Jetson.** The learned selector (gradient-boosted trees) is not
+in the timed graph; spread top-K is used there (same cost class).
+
+* **Per FLOP**, learned K = 3 gains +0.0021 AP for +0.060 GFLOPs (≈ 0.035 AP/GFLOP), slightly
+  above the RTMPose-s→m slope (≈ 0.026 AP/GFLOP); refining all 17 joints gives ≈ 0.007
+  AP/GFLOP, far below it. Selection is what makes the refiner competitive per FLOP.
+* **Per millisecond**, it is not competitive: on CPU the refiner adds +46% latency for
+  +0.2 AP, while RTMPose-m adds +71% for +3.3 AP. Grid sampling and many small depthwise
+  convolutions run far below peak throughput, so its share of the latency (≈ 30%) is much
+  larger than its share of the FLOPs (≈ 8%). On the GPU in eager mode all models are
+  launch-bound (≈ 4–6 ms regardless of size), so those numbers say little about an
+  optimised TensorRT engine.
+* Conclusion: in its current form the selective refiner does **not** beat simply using
+  RTMPose-m on measured latency. It would need a fused/optimised implementation and a
+  larger accuracy gain to do so.
+
+
+## 6. Deployment
+
+DEPLOY_RESULTS

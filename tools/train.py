@@ -23,6 +23,7 @@ def parse_args():
     ap.add_argument('--workers', type=int, help='override dataloader workers')
     ap.add_argument('--no-amp', action='store_true', help='train in fp32')
     ap.add_argument('--resume', action='store_true', help='resume the latest checkpoint')
+    ap.add_argument('--seed', type=int, help='override randomness.seed (repeat runs)')
     return ap.parse_args()
 
 
@@ -35,6 +36,8 @@ def main():
 
     cfg = Config.fromfile(config)
     cfg.work_dir = args.work_dir or osp.join('work_dirs', osp.splitext(osp.basename(config))[0])
+    if args.seed is not None:
+        cfg.randomness = dict(seed=args.seed)
     if args.epochs:
         cfg.train_cfg.max_epochs = args.epochs
         cfg.param_scheduler[1].end = args.epochs

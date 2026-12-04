@@ -9,8 +9,9 @@
          times the model's input resolution                   crop_affine / GridSample
       5. PatchRefiner on the P*K patches                      -> delta, log_b, log_b0
       6. gate: keep the correction only if log_b < log_b0     Where / Scatter
-The selection rule is 'spread' (largest SimCC spread) or 'confidence'. K = 0 gives plain
-RTMPose-s. Exports to ONNX (opset >= 16 for GridSample).
+The selection rule is 'learned' (``RefinabilitySelector``, a tiny MLP on the RTMPose
+signals, trained on train2017), 'spread' (largest SimCC spread) or 'confidence'. K = 0 gives
+plain RTMPose-s. Exports to ONNX (opset >= 16 for GridSample).
 """
 import torch
 import torch.nn as nn
@@ -22,8 +23,10 @@ from .zoom import crop_affine
 class SelectiveRefinePipeline(nn.Module):
 
     def __init__(self, pose_model: nn.Module, k: int = 3, select: str = 'spread',
-                 gate: bool = True):
+                 gate: bool = True, selector: nn.Module = None):
         super().__init__()
+        assert select != 'learned' or selector is not None, "select='learned' needs a selector"
+        self.selector = selector
         self.model = pose_model
         self.head = pose_model.head
         self.refiner = self.head.refiner
@@ -43,7 +46,12 @@ class SelectiveRefinePipeline(nn.Module):
         kp_img = coarse * to_img + center[:, None] - 0.5 * scale[:, None]
         if self.k <= 0:
             return kp_img, score, spread
-        key = spread if self.select == 'spread' else -score
+        if self.select == 'learned':
+            key = self.selector(coarse, score, spread, scale)
+        elif self.select == 'spread':
+            key = spread
+        else:
+            key = -score
         sel = key.topk(self.k, dim=1).indices                                    # [P,K]
         ref = self.refiner
         centre = torch.gather(coarse, 1, sel.unsqueeze(-1).expand(-1, -1, 2))   # input px

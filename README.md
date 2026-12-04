@@ -3,31 +3,43 @@
 **Uncertainty-Guided Selective Refinement for Lightweight 2D Human Pose Estimation on Edge Devices**
 
 Code for my MEXT research plan. A small pose model (RTMPose-s) predicts all 17 joints,
-estimates how uncertain each joint is, and spends extra computation **only on the few most
-uncertain joints**, which are usually the hidden ones.
+estimates how uncertain each joint is, and spends extra computation **only on a few
+selected joints**.
+
+> **Research status (Dec 2026): read `docs/FINDINGS.md` first.** The experiments changed
+> the method. In short:
+> * refiners that re-read RTMPose-s's own features never beat RTMPose-s (4 variants);
+> * a refiner that reads **new high-resolution pixels** around a joint does help
+>   (`PatchRefiner`, +0.0021 AP at K = 3 on COCO val2017, GT boxes);
+> * the joints worth refining are **not** the most uncertain ones: 70% of the joints chosen
+>   by SimCC spread are unlabelled (out of frame / fully hidden); a small learned
+>   "refinability" selector, trained on train2017, gets ~91% of the all-joints gain at K = 3;
+> * per FLOP this is slightly better than scaling RTMPose-s up, but on measured CPU latency
+>   RTMPose-m is the better use of the time. Jetson numbers are still to be measured.
+>
+> Documents: `docs/FINDINGS.md` (results), `docs/METHOD.md` (architecture),
+> `docs/PROTOCOL.md` (evaluation rules), `docs/LITERATURE.md` (related work, novelty),
+> `docs/REPRODUCE.md` (every command behind every number).
 
 ```
-image ─► person box ─► RTMPose-s (published, frozen) ─► 17 joints + per-joint uncertainty
-                                   │                               │
-                       stride-8 features                pick the K most uncertain joints
-                                   └──────────► Refiner ◄──────────┘
-                                                (local features + skeleton neighbours)
-                                                    │
-                                    K corrected joints, other joints unchanged
+frame ─► person box ─► RTMPose-s (published, frozen) ─► 17 joints + per-joint signals
+   │                                                         │
+   │                                   learned selector: pick K joints per person
+   │                                                         │
+   └─► 64x64 patch at 2x resolution around each selected joint (cut from the frame)
+                         │
+              PatchRefiner (RTMPose-s stem+stage1, FiLM, soft-argmax, log_b/log_b0)
+                         │
+          gate: keep the correction only if log_b < log_b0; other joints unchanged
 ```
 
 | Step in the plan | Where in the code |
 |---|---|
-| Step 1: per-joint uncertainty | `ugsr_pose/models/ugsr_head.py` (`simcc_signals`): spread of RTMPose's 1-D SimCC distributions, no training needed |
-| Step 2: selective refinement | `ugsr_pose/models/refiner.py` (`JointRefiner`) + `UGSRHead.refine` |
-| Training data with hidden joints | `ugsr_pose/datasets/occlusion.py` (`RandomJointOcclusion`) |
-| Main experiment (same budget: uncertain vs. all / random / confidence) | `tools/budget_sweep.py` |
-| Step 3: speed | `tools/benchmark.py` (Jetson / TensorRT comes later) |
-
-**Why the spread as the uncertainty?** In my earlier UA-Pose study on the same PC and the same
-RTMPose models, the spread of the SimCC distribution found wrong joints at least as well as a
-trained uncertainty head and 20-pass MC-Dropout, at almost no cost. So Step 1 uses it directly,
-and the training budget goes to the refiner.
+| Step 1: per-joint uncertainty | `ugsr_pose/models/ugsr_head.py` (`simcc_signals`); comparison of signals: `tools/analysis/uncertainty_eval.py` |
+| Joint selection | `UGSRHead.select_joints` (spread / confidence / random / all), `ugsr_pose/models/selector.py` (learned) |
+| Step 2: selective refinement | `ugsr_pose/models/patch_refiner.py` (`PatchRefiner`, current), `ugsr_pose/models/refiner.py` (`JointRefiner`, feature-based, negative result) |
+| Main experiment (same budget: learned / uncertain / confidence / random / oracle / all) | `tools/analysis/learned_policy.py`, `tools/analysis/eval_selector.py` |
+| Step 3: speed and deployment | `ugsr_pose/models/deploy.py`, `tools/analysis/benchmark_e2e.py`, `tools/deploy/export_onnx.py`, `tools/deploy/eval_pipeline.py` |
 
 ---
 
@@ -148,5 +160,6 @@ mmpose/               MMPose 1.3.2 (Apache-2.0), bundled
 
 ## Status
 
-This is the first version, built before any training. The code has not run on a GPU yet.
-Run `run.bat test` first. If something fails, the error message points to the file to fix.
+See the research status at the top and `docs/FINDINGS.md`. Sections 3-5 above describe the
+first (feature-based) refiner; the experiments that replaced it are listed in
+`docs/REPRODUCE.md`.

@@ -30,6 +30,7 @@ def main():
     ap.add_argument('--people', type=int, nargs='+', default=[1, 4, 8])
     ap.add_argument('--iters', type=int, default=200)
     ap.add_argument('--fp16', action='store_true')
+    ap.add_argument('--selector', default='work_dirs/selector/selector_patch.pth')
     args = ap.parse_args()
     setup()
     import torch
@@ -37,7 +38,7 @@ def main():
     from mmengine.registry import init_default_scope
     from mmpose.apis import init_model
 
-    from ugsr_pose.models import SelectiveRefinePipeline, ZoomedSecondLook
+    from ugsr_pose.models import RefinabilitySelector, SelectiveRefinePipeline, ZoomedSecondLook
 
     init_default_scope('mmpose')
     dev = args.device
@@ -56,8 +57,12 @@ def main():
     rows_def = [('RTMPose-t', SelectiveRefinePipeline(models['RTMPose-t'], k=0)),
                 ('RTMPose-s', SelectiveRefinePipeline(s_patch, k=0)),
                 ('RTMPose-m', SelectiveRefinePipeline(models['RTMPose-m'], k=0))]
+    selector = RefinabilitySelector()
+    if Path(args.selector).exists():
+        selector.load_state_dict(torch.load(args.selector, map_location='cpu'))
     for k in (1, 3, 5, 17):
-        rows_def.append((f'RTMPose-s + patch K={k}', SelectiveRefinePipeline(s_patch, k=k)))
+        rows_def.append((f'RTMPose-s + patch K={k}', SelectiveRefinePipeline(
+            s_patch, k=k, select='learned', selector=selector)))
     rows_def.append(('RTMPose-s + zoomed look K=3', ZoomedSecondLook(s_patch, k=3, zoom=0.6)))
 
     g = torch.Generator().manual_seed(0)

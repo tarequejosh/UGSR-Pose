@@ -119,8 +119,12 @@ def main():
                 np.put_along_axis(sel, idx, True, 1)
             else:
                 sel = select(e, sname, k, z, np.random.default_rng(0))
-            for gname, gate in (('learned', gate_ok),
-                                ('spread', e.z(z, 'spread') < e.d['spread'])):
+            gates = [('learned', gate_ok), ('spread', e.z(z, 'spread') < e.d['spread'])]
+            if f'z{z:g}_logb0' in e.d.files:  # the refiner's own gate: log_b < log_b0
+                px2img = e.d['scale'][:, :1] / 192.0
+                own = np.log(e.z(z, 'spread') + 1e-9) < e.d[f'z{z:g}_logb0'] + np.log(px2img)
+                gates.append(('own', own))
+            for gname, gate in gates:
                 if sname == 'oracle' and gname != 'learned':
                     continue
                 if k >= 17 and sname != 'spread':

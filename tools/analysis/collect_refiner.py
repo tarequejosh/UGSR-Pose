@@ -27,6 +27,8 @@ def main():
     ap.add_argument('--config', required=True)
     ap.add_argument('--checkpoint', required=True)
     ap.add_argument('--bbox-file', default=None)
+    ap.add_argument('--ann-file', default=None, help='e.g. annotations/person_keypoints_train2017.json')
+    ap.add_argument('--img-prefix', default=None, help='e.g. train2017/')
     ap.add_argument('--tag', required=True)
     ap.add_argument('--max-batches', type=int, default=0)
     args = ap.parse_args()
@@ -41,6 +43,13 @@ def main():
     cfg = Config.fromfile(args.config)
     if args.bbox_file:
         cfg.test_dataloader.dataset.bbox_file = args.bbox_file
+    if args.ann_file:
+        cfg.test_dataloader.dataset.ann_file = args.ann_file
+    if args.img_prefix:
+        cfg.test_dataloader.dataset.data_prefix = dict(img=args.img_prefix)
+    if args.max_batches:  # a reproducible random subset instead of the first images
+        cfg.test_dataloader.sampler = dict(type='DefaultSampler', shuffle=True, seed=0,
+                                           round_up=False)
     cfg.model.test_cfg.update(refine_k=17, select='all', gate=False, flip_test=True)
     model = init_model(cfg, args.checkpoint, device='cuda:0').eval()
     W, H = (int(v) for v in model.head.input_size)

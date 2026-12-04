@@ -1,0 +1,151 @@
+{
+ "device": "NVIDIA GeForce RTX 5060",
+ "fp16": false,
+ "note": "desktop measurement; not Jetson",
+ "rows": [
+  {
+   "people": 1,
+   "pipeline": "RTMPose-t",
+   "median_ms": 4.316,
+   "p90_ms": 8.76
+  },
+  {
+   "people": 1,
+   "pipeline": "RTMPose-s",
+   "median_ms": 4.593,
+   "p90_ms": 9.04
+  },
+  {
+   "people": 1,
+   "pipeline": "RTMPose-m",
+   "median_ms": 5.788,
+   "p90_ms": 9.385
+  },
+  {
+   "people": 1,
+   "pipeline": "RTMPose-s + patch K=1",
+   "median_ms": 7.133,
+   "p90_ms": 13.037
+  },
+  {
+   "people": 1,
+   "pipeline": "RTMPose-s + patch K=3",
+   "median_ms": 7.233,
+   "p90_ms": 13.68
+  },
+  {
+   "people": 1,
+   "pipeline": "RTMPose-s + patch K=5",
+   "median_ms": 9.482,
+   "p90_ms": 14.598
+  },
+  {
+   "people": 1,
+   "pipeline": "RTMPose-s + patch K=17",
+   "median_ms": 8.709,
+   "p90_ms": 14.01
+  },
+  {
+   "people": 1,
+   "pipeline": "RTMPose-s + zoomed look K=3",
+   "median_ms": 9.698,
+   "p90_ms": 17.366
+  },
+  {
+   "people": 4,
+   "pipeline": "RTMPose-t",
+   "median_ms": 4.109,
+   "p90_ms": 7.847
+  },
+  {
+   "people": 4,
+   "pipeline": "RTMPose-s",
+   "median_ms": 4.582,
+   "p90_ms": 8.898
+  },
+  {
+   "people": 4,
+   "pipeline": "RTMPose-m",
+   "median_ms": 6.045,
+   "p90_ms": 10.965
+  },
+  {
+   "people": 4,
+   "pipeline": "RTMPose-s + patch K=1",
+   "median_ms": 7.916,
+   "p90_ms": 14.616
+  },
+  {
+   "people": 4,
+   "pipeline": "RTMPose-s + patch K=3",
+   "median_ms": 7.119,
+   "p90_ms": 13.752
+  },
+  {
+   "people": 4,
+   "pipeline": "RTMPose-s + patch K=5",
+   "median_ms": 7.101,
+   "p90_ms": 13.342
+  },
+  {
+   "people": 4,
+   "pipeline": "RTMPose-s + patch K=17",
+   "median_ms": 7.199,
+   "p90_ms": 13.477
+  },
+  {
+   "people": 4,
+   "pipeline": "RTMPose-s + zoomed look K=3",
+   "median_ms": 11.692,
+   "p90_ms": 18.394
+  },
+  {
+   "people": 8,
+   "pipeline": "RTMPose-t",
+   "median_ms": 4.19,
+   "p90_ms": 8.358
+  },
+  {
+   "people": 8,
+   "pipeline": "RTMPose-s",
+   "median_ms": 4.624,
+   "p90_ms": 8.743
+  },
+  {
+   "people": 8,
+   "pipeline": "RTMPose-m",
+   "median_ms": 6.997,
+   "p90_ms": 9.902
+  },
+  {
+   "people": 8,
+   "pipeline": "RTMPose-s + patch K=1",
+   "median_ms": 7.053,
+   "p90_ms": 13.495
+  },
+  {
+   "people": 8,
+   "pipeline": "RTMPose-s + patch K=3",
+   "median_ms": 7.4,
+   "p90_ms": 13.956
+  },
+  {
+   "people": 8,
+   "pipeline": "RTMPose-s + patch K=5",
+   "median_ms": 7.197,
+   "p90_ms": 14.026
+  },
+  {
+   "people": 8,
+   "pipeline": "RTMPose-s + patch K=17",
+   "median_ms": 7.462,
+   "p90_ms": 13.349
+  },
+  {
+   "people": 8,
+   "pipeline": "RTMPose-s + zoomed look K=3",
+   "median_ms": 13.591,
+   "p90_ms": 18.078
+  }
+ ]
+}

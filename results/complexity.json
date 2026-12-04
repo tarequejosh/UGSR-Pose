@@ -10,5 +10,9 @@
  "RTMPose-m": {
   "gflops": 1.928656512,
   "params_m": 13.587611
+ },
+ "PatchRefiner_per_joint": {
+  "gflops": 0.020047104,
+  "params_m": 0.10706
  }
 }
