@@ -132,6 +132,22 @@ Per-joint ΔKS (95% CI), K = 3: learned/learned +0.0006 [+0.0004, +0.0008];
 spread/own +0.0001 [−0.0001, +0.0002]; confidence/own +0.0000 [−0.0001, +0.0001];
 random/own +0.0002 [+0.0001, +0.0003]. All 17 joints: +0.0007 [+0.0005, +0.0010].
 
+**AP uncertainty.** COCOeval cannot score an image twice, so an image bootstrap of AP is not
+possible. Instead, AP differences were scored on 100 random halves of the val images
+(`tools/analysis/ap_uncertainty.py`). For a delete-d jackknife with d = n/2, the variance
+of the full-set difference is approximately the variance across halves. This uses the
+in-graph selector from train2017 with the own gate, at K = 3:
+
+| vs RTMPose-s (0.7332) | ΔAP | approx. 95% CI | halves with ΔAP > 0 |
+|---|---|---|---|
+| learned selector, K = 3 | +0.0022 | [+0.0005, +0.0038] | 98% |
+| largest spread, K = 3 | +0.0005 | [−0.0007, +0.0017] | 82% |
+| all 17 joints | +0.0022 | [+0.0004, +0.0040] | 96% |
+
+The learned-selection gain is distinguishable from zero, but only just. The spread-selection
+gain is not. Every AP difference in this report below about ±0.0015 should be read as
+within noise. The per-joint ΔKS intervals are much tighter because they use every joint.
+
 * With learned selection, **K = 3 recovers ~91% of the gain of refining all 17 joints**
   (+0.0021 vs +0.0023 AP) at 18% of the refinement cost. Selection by uncertainty (spread)
   or confidence recovers almost none of it at K ≤ 5.
