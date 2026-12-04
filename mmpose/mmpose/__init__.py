@@ -1,5 +1,24 @@
 # Copyright (c) OpenMMLab. All rights reserved.
-import mmcv
+
+# UGSR-Pose: apply the RTX 5060 stack shims (ugsr_pose/compat.py) in every process that
+# imports mmpose. Windows DataLoader workers are spawned fresh and import mmpose directly
+# while unpickling the dataset, before ugsr_pose is imported, so without this they fail
+# on ``import xtcocotools``. Loaded by file path to avoid a circular package import; the
+# shims are idempotent, so running them again from ``ugsr_pose`` is harmless.
+def _apply_ugsr_compat():
+    import importlib.util
+    import os
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))), 'ugsr_pose', 'compat.py')
+    if os.path.exists(path):
+        spec = importlib.util.spec_from_file_location('_ugsr_compat_early', path)
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
+
+
+_apply_ugsr_compat()
+del _apply_ugsr_compat
+
+import mmcv  # noqa: E402
 import mmengine
 from mmengine.utils import digit_version
 

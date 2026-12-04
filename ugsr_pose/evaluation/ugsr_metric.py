@@ -48,7 +48,10 @@ class UGSRMetric(BaseMetric):
                                   dtype=np.float64)[0],
                 score=np.asarray(pred['keypoint_scores'], dtype=np.float64)[0],
                 selected=np.asarray(pred.get('refined_mask', np.zeros((1, k), bool)),
-                                    dtype=bool)[0]))
+                                    dtype=bool)[0],
+                applied=np.asarray(pred.get('refine_applied',
+                                            pred.get('refined_mask', np.zeros((1, k), bool))),
+                                   dtype=bool)[0]))
 
     def compute_metrics(self, results: list) -> dict:
         logger = MMLogger.get_current_instance()
@@ -60,6 +63,8 @@ class UGSRMetric(BaseMetric):
             gt=stack('gt'), area=np.array([r['area'] for r in results]),
             coarse=stack('coarse'), final=stack('final'), spread=stack('spread'),
             score=stack('score'), selected=stack('selected'), oks_thr=self.oks_thr)
+        # With gating, fewer joints are actually moved than selected.
+        metrics['joints_corrected_per_person'] = float(stack('applied').sum(1).mean())
         logger.info('UGSR keypoint metrics: ' +
                     ', '.join(f'{k}={v:.4f}' for k, v in metrics.items()))
         return metrics

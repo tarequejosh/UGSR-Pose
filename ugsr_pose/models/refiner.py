@@ -8,13 +8,16 @@ For each *selected* joint, the refiner looks again at two things:
    and how uncertain they are.
 
 It predicts a correction ``delta`` (pixels, input-crop space) and a Laplace scale ``log_b``
-for the refined position. Only the selected joints are processed, so the cost grows with
-the budget K, not with the number of joints.
+for the refined position. With ``predict_coarse_unc=True`` it also predicts ``log_b0``, the
+Laplace scale of the *uncorrected* (RTMPose) position, on the same scale as ``log_b``, so
+the head can keep a correction only where the refiner expects it to help (gating).
+Only the selected joints are processed, so the cost grows with the budget K, not with the
+number of joints.
 
 This file is plain PyTorch (no MMPose imports) so it can be unit-tested on its own.
 """
 import math
-from typing import List, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import torch
 import torch.nn as nn
@@ -70,6 +73,8 @@ class JointRefiner(nn.Module):
         patch_spacing: Distance in input pixels between grid points (8 = one stride-8 cell).
         max_offset: Largest correction in input pixels (the output is tanh-bounded).
         skeleton: Skeleton links used for neighbour context.
+        predict_coarse_unc: Also output ``log_b0``, the predicted error scale of the coarse
+            position (needed for gating). Off by default, so older checkpoints still load.
     """
 
     def __init__(self,
@@ -80,9 +85,11 @@ class JointRefiner(nn.Module):
                  patch_size: int = 5,
                  patch_spacing: float = 8.0,
                  max_offset: float = 24.0,
-                 skeleton: Sequence[Tuple[int, int]] = COCO_SKELETON):
+                 skeleton: Sequence[Tuple[int, int]] = COCO_SKELETON,
+                 predict_coarse_unc: bool = False):
         super().__init__()
         self.num_joints = num_joints
+        self.predict_coarse_unc = predict_coarse_unc
         self.input_w, self.input_h = float(input_size[0]), float(input_size[1])
         self.patch_size = patch_size
         self.max_offset = max_offset
@@ -103,7 +110,7 @@ class JointRefiner(nn.Module):
         self.mlp = nn.Sequential(
             nn.Linear(in_dim, hidden_dims), nn.GELU(),
             nn.Linear(hidden_dims, hidden_dims), nn.GELU(),
-            nn.Linear(hidden_dims, 3))
+            nn.Linear(hidden_dims, 4 if predict_coarse_unc else 3))
 
         offsets = (torch.arange(patch_size, dtype=torch.float32) - patch_size // 2) * patch_spacing
         grid_y, grid_x = torch.meshgrid(offsets, offsets, indexing='ij')
@@ -116,12 +123,13 @@ class JointRefiner(nn.Module):
 
         With this start, an untrained refiner leaves every joint where RTMPose put it, so
         the published accuracy is unchanged until the refiner has learned something.
+        log_b and log_b0 start equal, so a gate (log_b < log_b0) keeps nothing at first.
         """
         last = self.mlp[-1]
         nn.init.zeros_(last.weight)
         nn.init.zeros_(last.bias)
         with torch.no_grad():
-            last.bias[2] = math.log(4.0)
+            last.bias[2:] = math.log(4.0)
 
     @staticmethod
     def _gather(t: Tensor, index: Tensor) -> Tensor:
@@ -131,7 +139,7 @@ class JointRefiner(nn.Module):
         return torch.gather(t, 1, idx)
 
     def forward(self, feat: Tensor, coords: Tensor, signals: Tensor,
-                select: Tensor) -> Tuple[Tensor, Tensor]:
+                select: Tensor) -> Tuple[Tensor, Tensor, Optional[Tensor]]:
         """
         Args:
             feat: Fine feature map [B, C, h, w] (stride 8 of the input crop).
@@ -142,6 +150,8 @@ class JointRefiner(nn.Module):
         Returns:
             delta: Corrections [B, S, 2] in input pixels.
             log_b: Laplace log-scale of the refined position [B, S].
+            log_b0: Laplace log-scale of the coarse position [B, S], or None when
+                ``predict_coarse_unc`` is off.
         """
         B, K, _ = coords.shape
         S = select.shape[1]
@@ -180,4 +190,5 @@ class JointRefiner(nn.Module):
         out = self.mlp(torch.cat([local, embed, context, own], dim=-1).to(self.mlp[0].weight.dtype))
         delta = torch.tanh(out[..., :2].float()) * self.max_offset
         log_b = out[..., 2].float().clamp(-3.0, 6.0)
-        return delta, log_b
+        log_b0 = out[..., 3].float().clamp(-3.0, 6.0) if self.predict_coarse_unc else None
+        return delta, log_b, log_b0

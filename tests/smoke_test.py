@@ -24,6 +24,7 @@ from mmpose.registry import KEYPOINT_CODECS, MODELS, TRANSFORMS  # noqa: E402
 from mmpose.structures import PoseDataSample  # noqa: E402
 
 CONFIG = 'configs/ugsr_rtmpose_s_coco_256x192.py'
+GATE_CONFIG = 'configs/ugsr_rtmpose_s_coco_256x192_reach_gate.py'
 FLIP = [0, 2, 1, 4, 3, 6, 5, 8, 7, 10, 9, 12, 11, 14, 13, 16, 15]
 
 
@@ -114,6 +115,26 @@ def main():
                 head.refine(feats[0], info, head.select_joints(info, 3, 'spread'))
             torch.cuda.synchronize()
         print(f'refiner, K=3, one person: {(time.perf_counter() - t0) * 10:.3f} ms')
+
+    # 5. gated refiner (configs/ugsr_rtmpose_s_coco_256x192_reach_gate.py)
+    gcfg = Config.fromfile(GATE_CONFIG)
+    gmodel = MODELS.build(gcfg.model).to(device)
+    gmodel.init_weights()
+    gmodel.train()
+    losses = gmodel(torch.randn(2, 3, 256, 192, device=device),
+                    make_samples(gcfg, 2, device, rng), mode='loss')
+    assert 'err_gated_px' in losses and 'gate_keep' in losses, losses.keys()
+    sum(v for k, v in losses.items() if 'loss' in k).backward()
+    assert gmodel.head.refiner.mlp[-1].weight.grad[3].abs().sum() > 0, 'log_b0 got no gradient'
+    gmodel.eval()
+    gmodel.init_weights()
+    with torch.no_grad():
+        out = gmodel(torch.randn(3, 3, 256, 192, device=device),
+                     make_samples(gcfg, 3, device, rng), mode='predict')
+    inst = out[0].pred_instances
+    assert inst.refined_mask.sum() == 3 and inst.refine_applied.sum() == 0, \
+        'untrained gate should select 3 joints and keep no correction'
+    print('gated refiner OK: log_b0 trains, untrained gate keeps nothing')
     print('\nAll smoke tests passed.')
 
 

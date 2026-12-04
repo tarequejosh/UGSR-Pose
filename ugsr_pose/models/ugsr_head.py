@@ -17,6 +17,9 @@ and ``select='random'`` are kept as baselines for the main experiment.
 Test-time options (``model.test_cfg``):
     refine_k (int):  joints refined per person (the computation budget). 0 = plain RTMPose.
     select (str):    'spread' | 'confidence' | 'random' | 'all' | 'none'.
+    gate (bool):     keep a correction only where the refiner predicts a smaller error for
+                     the refined position than for the coarse one (log_b < log_b0). The
+                     joint still counts as selected (the computation was spent).
 """
 from contextlib import nullcontext
 from typing import Optional, Sequence, Tuple
@@ -71,7 +74,9 @@ class UGSRHead(RTMCCHead):
         train_select: Joints used to train the refiner: 'all' (every labelled joint) or
             'spread' (only the ``refine_k`` most uncertain ones).
         loss_refine_weight / loss_unc_weight: Weights of the L1 position loss and of the
-            Laplace NLL that trains the refined-uncertainty output.
+            Laplace NLL that trains the refined-uncertainty output (and, with
+            ``refiner_cfg.predict_coarse_unc``, the coarse-uncertainty output).
+        gate: Default for ``test_cfg.gate``. Needs ``refiner_cfg.predict_coarse_unc=True``.
         All other arguments are passed to :class:`RTMCCHead`.
     """
 
@@ -84,6 +89,7 @@ class UGSRHead(RTMCCHead):
                  train_select: str = 'all',
                  loss_refine_weight: float = 1.0,
                  loss_unc_weight: float = 0.1,
+                 gate: bool = False,
                  **kwargs):
         super().__init__(*args, **kwargs)
         assert select in SELECT_MODES, f'select must be one of {SELECT_MODES}'
@@ -91,6 +97,9 @@ class UGSRHead(RTMCCHead):
         self.refiner = JointRefiner(num_joints=self.out_channels,
                                     input_size=tuple(self.input_size),
                                     **(refiner_cfg or {}))
+        assert not gate or self.refiner.predict_coarse_unc, \
+            'gate=True needs refiner_cfg.predict_coarse_unc=True'
+        self.default_gate = bool(gate)
         self.freeze_base = freeze_base
         self.default_k = int(refine_k)
         self.default_select = select
@@ -140,19 +149,32 @@ class UGSRHead(RTMCCHead):
             raise ValueError(f'Unknown select mode {mode}')
         return key.topk(k, dim=1).indices
 
-    def refine(self, fine_feat: Tensor, info: dict, select: Optional[Tensor]) -> dict:
-        """Apply the refiner to the selected joints and scatter results back to [B, K]."""
+    def refine(self, fine_feat: Tensor, info: dict, select: Optional[Tensor],
+               gate: bool = False) -> dict:
+        """Apply the refiner to the selected joints and scatter results back to [B, K].
+
+        ``mask`` marks the selected joints; ``applied`` marks those whose correction was
+        kept (all selected ones unless ``gate`` is on).
+        """
         coarse = info['coarse']
         B, K, _ = coarse.shape
         delta_full = coarse.new_zeros(B, K, 2)
         mask = torch.zeros(B, K, dtype=torch.bool, device=coarse.device)
+        applied = torch.zeros(B, K, dtype=torch.bool, device=coarse.device)
         log_b_full = coarse.new_full((B, K), float('nan'))
         if select is not None:
-            delta, log_b = self.refiner(fine_feat, coarse, info['signals'], select)
+            delta, log_b, log_b0 = self.refiner(fine_feat, coarse, info['signals'], select)
+            if gate:
+                assert log_b0 is not None, 'gate needs refiner_cfg.predict_coarse_unc=True'
+                keep = log_b < log_b0
+                delta = delta * keep.unsqueeze(-1).to(delta.dtype)
+            else:
+                keep = torch.ones_like(select, dtype=torch.bool)
             delta_full = delta_full.scatter(1, select.unsqueeze(-1).expand(-1, -1, 2), delta)
             mask = mask.scatter(1, select, torch.ones_like(select, dtype=torch.bool))
+            applied = applied.scatter(1, select, keep)
             log_b_full = log_b_full.scatter(1, select, log_b)
-        return dict(delta=delta_full, mask=mask, log_b=log_b_full,
+        return dict(delta=delta_full, mask=mask, applied=applied, log_b=log_b_full,
                     refined=coarse + delta_full)
 
     # ------------------------------------------------------------------ inference
@@ -160,6 +182,7 @@ class UGSRHead(RTMCCHead):
                 test_cfg: OptConfigType = {}) -> InstanceList:
         k = int(test_cfg.get('refine_k', self.default_k))
         mode = test_cfg.get('select', self.default_select)
+        gate = bool(test_cfg.get('gate', self.default_gate))
 
         if test_cfg.get('flip_test', False):
             assert isinstance(feats, list) and len(feats) == 2
@@ -176,11 +199,12 @@ class UGSRHead(RTMCCHead):
 
         preds = self.decode((pred_x, pred_y))
         info = self.coarse_from_logits(pred_x, pred_y)
-        out = self.refine(base_feats[0], info, self.select_joints(info, k, mode))
+        out = self.refine(base_feats[0], info, self.select_joints(info, k, mode), gate=gate)
 
         delta = to_numpy(out['delta'])
         fields = dict(keypoint_uncertainty=to_numpy(info['spread']),
                       refined_mask=to_numpy(out['mask']),
+                      refine_applied=to_numpy(out['applied']),
                       refine_delta=delta,
                       refined_log_b=to_numpy(out['log_b']))
         for i, inst in enumerate(preds):
@@ -220,20 +244,29 @@ class UGSRHead(RTMCCHead):
             else:
                 select = self.select_joints(info, max(self.default_k, 1), 'spread')
 
-        delta, log_b = self.refiner(feats[0], info['coarse'], info['signals'], select)
+        delta, log_b, log_b0 = self.refiner(feats[0], info['coarse'], info['signals'], select)
         coarse_sel = JointRefiner._gather(info['coarse'], select)
         target = JointRefiner._gather(gt, select)
         w = torch.gather(weights, 1, select)
         denom = w.sum().clamp_min(1.0)
 
         err = (coarse_sel + delta - target).abs().sum(-1)                   # [B, S] L1
+        err_coarse = (coarse_sel - target).abs().sum(-1)
         losses['loss_refine'] = self.loss_refine_weight * (err * w).sum() / denom
         # Laplace NLL on the detached error trains log_b to predict the remaining error.
         nll = err.detach() * torch.exp(-log_b) + 2.0 * log_b
+        if log_b0 is not None:
+            # ... and log_b0 to predict RTMPose's own error at the same joint, on the same
+            # scale, so that log_b < log_b0 means "the correction is expected to help".
+            nll = nll + err_coarse.detach() * torch.exp(-log_b0) + 2.0 * log_b0
         losses['loss_unc'] = self.loss_unc_weight * (nll * w).sum() / denom
 
         with torch.no_grad():
-            err_coarse = (coarse_sel - target).abs().sum(-1)
             losses['err_coarse_px'] = (err_coarse * w).sum() / denom
             losses['err_refined_px'] = (err * w).sum() / denom
+            if log_b0 is not None:
+                keep = (log_b < log_b0).float()
+                err_gated = keep * err + (1.0 - keep) * err_coarse
+                losses['err_gated_px'] = (err_gated * w).sum() / denom
+                losses['gate_keep'] = (keep * w).sum() / denom
         return losses
