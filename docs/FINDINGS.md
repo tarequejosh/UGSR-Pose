@@ -179,6 +179,12 @@ Patch refiner, own gate (`eval_selector.py --cache results/cache/zoom_patch_det.
 | largest spread | 0.7146 (+0.0007) | 2.58 | 0.7146 (+0.0007) |
 | **learned selector (in-graph MLP)** | **0.7154 (+0.0014)** | 2.50 | **0.7154 (+0.0014)** |
 
+There is a cross-check with the offline gradient-boosted selector. It was fitted on GT-box
+val halves and transferred to detector boxes (`results/zoom_policies/learned_patch_det.json`).
+With the own gate it gains +0.0013 at K = 3 and +0.0016 at K = 5. Refining all 17 joints
+gains +0.0015, so on detector boxes K = 3–5 recovers essentially the whole all-joint gain.
+The learned gate adds nothing over the own gate here.
+
 Zoomed second look (z = 0.6), selector and gate trained on GT-box val halves and applied
 unchanged (`learned_policy.py --apply-cache results/cache/zoom_s_det.npz`): learned/learned
 K = 3 0.7168 (+0.0029); spread/learned K = 3 0.7152 (+0.0013); random/learned 0.7157;
