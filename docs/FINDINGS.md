@@ -216,33 +216,46 @@ small next to RTMPose-m (+0.033 AP on the same boxes).
 
 ### 5.3 Is it worth the computation?
 
-| Pipeline | GFLOPs / person | AP (GT boxes) | CPU latency, 4 people (ms) | GPU eager latency, 4 people (ms) |
+| Pipeline | GFLOPs / person | AP (GT boxes, flip) | CPU, 1 person (ms) | CPU, 4 people (ms) |
 |---|---|---|---|---|
-| RTMPose-t | 0.359 | 0.6976 | 16.7 | 4.1 |
-| RTMPose-s | 0.682 | 0.7332 | 21.5 | 4.6 |
-| RTMPose-s + patch, learned K = 3 | 0.742 | 0.7353 | 31.5 | 7.1 |
-| RTMPose-s + patch, all 17 | 1.023 | 0.7354 | 37.6 | 7.2 |
-| RTMPose-s + zoomed look, K = 3 | 2.728 | 0.7363 | 79.0 | 11.7 |
-| RTMPose-m | 1.929 | 0.7662 | 36.8 | 6.0 |
+| RTMPose-t | 0.359 | 0.6976 | 7.8 | 13.4 |
+| RTMPose-s | 0.682 | 0.7332 | 10.1 | 16.7 |
+| RTMPose-s + patch, learned K = 1 | 0.702 | 0.7340 | 16.0 | 24.3 |
+| RTMPose-s + patch, learned K = 3 | 0.742 | 0.7353 | 17.5 | 25.4 |
+| RTMPose-s + patch, learned K = 5 | 0.782 | 0.7350 | 17.9 | 25.6 |
+| RTMPose-s + patch, all 17 | 1.023 | 0.7354 | 19.6 | 30.4 |
+| RTMPose-s + zoomed look, K = 3 | 2.728 | 0.7363 | 25.0 | 64.0 |
+| RTMPose-m | 1.929 | 0.7662 | 16.1 | 29.6 |
 
-Latency: `tools/analysis/benchmark_e2e.py`, frame 1280x720 already on the device, person
-crops + model + selection + patches + refiner + gate, no detector, no flip, batch of 4
-people, median of 40 (CPU, 20 threads) / 200 (GPU, RTX 5060, eager PyTorch fp32) runs.
-**Desktop measurements, not Jetson.** The learned selector (gradient-boosted trees) is not
-in the timed graph; spread top-K is used there (same cost class).
+Latency comes from `tools/analysis/benchmark_e2e.py` (`results/benchmark_e2e_cpu.json`). The
+timed path takes a 1280x720 frame already in memory plus person boxes, and covers person
+crops, the model, the in-graph learned selector, the 2x person crop and patches, the
+refiner and the gate. No detector, no flip. Each figure is the median of 40 runs on the CPU
+(PyTorch eager, fp32, 20 threads), measured with the machine otherwise idle. The selector
+MLP costs < 0.001 GFLOPs per person. The patch AP values use the in-graph selector
+(`results/selector_eval.json`).
 
-* **Per FLOP**, learned K = 3 gains +0.0021 AP for +0.060 GFLOPs (≈ 0.035 AP/GFLOP), slightly
-  above the RTMPose-s→m slope (≈ 0.026 AP/GFLOP); refining all 17 joints gives ≈ 0.007
+The GPU measurements (`results/benchmark_e2e_cuda*.json`, RTX 5060 laptop, eager PyTorch)
+are not reported as a comparison. Every pipeline is launch-bound at 4–10 ms, and the
+medians are not even monotonic in model size between runs, because of laptop-GPU clock
+changes. They say nothing about an optimised TensorRT engine. **All numbers here are
+desktop measurements, not Jetson.**
+
+* **Per FLOP**, learned K = 3 gains +0.0022 AP for +0.060 GFLOPs (≈ 0.036 AP/GFLOP). That
+  is above the RTMPose-s→m slope (≈ 0.026 AP/GFLOP). Refining all 17 joints gives ≈ 0.006
   AP/GFLOP, far below it. Selection is what makes the refiner competitive per FLOP.
-* **Per millisecond**, it is not competitive: on CPU the refiner adds +46% latency for
-  +0.2 AP, while RTMPose-m adds +71% for +3.3 AP. Grid sampling and many small depthwise
-  convolutions run far below peak throughput, so its share of the latency (≈ 30%) is much
-  larger than its share of the FLOPs (≈ 8%). On the GPU in eager mode all models are
-  launch-bound (≈ 4–6 ms regardless of size), so those numbers say little about an
-  optimised TensorRT engine.
-* Conclusion: in its current form the selective refiner does **not** beat simply using
-  RTMPose-m on measured latency. It would need a fused/optimised implementation and a
-  larger accuracy gain to do so.
+* **Per millisecond**, it is not competitive.
+  * On CPU, K = 3 adds +52% latency (+8.7 ms for 4 people) for +0.002 AP: ≈ 0.0003 AP/ms.
+  * RTMPose-m adds +78% (+13 ms) for +0.033 AP: ≈ 0.0025 AP/ms, about 10x better.
+  * Most of the refiner's latency is fixed cost: the second (2x) person crop and the extra
+    kernel launches. K = 1 already costs 7.7 of the 8.7 ms. Grid sampling and small
+    depthwise convolutions also run far below peak throughput, so the refiner's share of
+    the latency (≈ 35%) is much larger than its share of the FLOPs (≈ 8%).
+* **Conclusion.** In its current form the selective refiner does **not** beat simply using
+  RTMPose-m on measured latency. Selection saves real time only relative to refining every
+  joint (4 people: 25.4 vs 30.4 ms on CPU). To compete with model scaling it would need a
+  fused, optimised implementation, measured on the target device, and a larger accuracy
+  gain.
 
 
 ## 6. Deployment

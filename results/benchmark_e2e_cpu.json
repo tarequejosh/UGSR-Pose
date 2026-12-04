@@ -6,98 +6,98 @@
   {
    "people": 1,
    "pipeline": "RTMPose-t",
-   "median_ms": 9.885,
-   "p90_ms": 10.832
+   "median_ms": 7.775,
+   "p90_ms": 8.891
   },
   {
    "people": 1,
    "pipeline": "RTMPose-s",
-   "median_ms": 12.874,
-   "p90_ms": 14.645
+   "median_ms": 10.072,
+   "p90_ms": 10.992
   },
   {
    "people": 1,
    "pipeline": "RTMPose-m",
-   "median_ms": 20.463,
-   "p90_ms": 21.135
+   "median_ms": 16.083,
+   "p90_ms": 17.148
   },
   {
    "people": 1,
    "pipeline": "RTMPose-s + patch K=1",
-   "median_ms": 15.364,
-   "p90_ms": 16.483
+   "median_ms": 15.995,
+   "p90_ms": 17.048
   },
   {
    "people": 1,
    "pipeline": "RTMPose-s + patch K=3",
-   "median_ms": 16.777,
-   "p90_ms": 17.698
+   "median_ms": 17.54,
+   "p90_ms": 19.121
   },
   {
    "people": 1,
    "pipeline": "RTMPose-s + patch K=5",
-   "median_ms": 17.089,
-   "p90_ms": 19.038
+   "median_ms": 17.936,
+   "p90_ms": 19.136
   },
   {
    "people": 1,
    "pipeline": "RTMPose-s + patch K=17",
-   "median_ms": 19.227,
-   "p90_ms": 20.536
+   "median_ms": 19.631,
+   "p90_ms": 21.228
   },
   {
    "people": 1,
    "pipeline": "RTMPose-s + zoomed look K=3",
-   "median_ms": 31.848,
-   "p90_ms": 33.484
+   "median_ms": 24.999,
+   "p90_ms": 31.566
   },
   {
    "people": 4,
    "pipeline": "RTMPose-t",
-   "median_ms": 16.683,
-   "p90_ms": 17.233
+   "median_ms": 13.407,
+   "p90_ms": 21.183
   },
   {
    "people": 4,
    "pipeline": "RTMPose-s",
-   "median_ms": 21.535,
-   "p90_ms": 22.507
+   "median_ms": 16.651,
+   "p90_ms": 17.836
   },
   {
    "people": 4,
    "pipeline": "RTMPose-m",
-   "median_ms": 36.839,
-   "p90_ms": 38.837
+   "median_ms": 29.615,
+   "p90_ms": 32.685
   },
   {
    "people": 4,
    "pipeline": "RTMPose-s + patch K=1",
-   "median_ms": 25.964,
-   "p90_ms": 27.382
+   "median_ms": 24.316,
+   "p90_ms": 26.448
   },
   {
    "people": 4,
    "pipeline": "RTMPose-s + patch K=3",
-   "median_ms": 31.488,
-   "p90_ms": 32.687
+   "median_ms": 25.381,
+   "p90_ms": 28.776
   },
   {
    "people": 4,
    "pipeline": "RTMPose-s + patch K=5",
-   "median_ms": 32.247,
-   "p90_ms": 34.185
+   "median_ms": 25.603,
+   "p90_ms": 27.319
   },
   {
    "people": 4,
    "pipeline": "RTMPose-s + patch K=17",
-   "median_ms": 37.599,
-   "p90_ms": 39.24
+   "median_ms": 30.443,
+   "p90_ms": 32.84
   },
   {
    "people": 4,
    "pipeline": "RTMPose-s + zoomed look K=3",
-   "median_ms": 78.999,
-   "p90_ms": 81.81
+   "median_ms": 64.044,
+   "p90_ms": 69.84
   }
  ]
 }
