@@ -7,7 +7,8 @@ data/
 checkpoints/
 work_dirs/
 outputs/
-results/
+results/cache/
+deploy/
 *.pth
 *.pt
 *.zip

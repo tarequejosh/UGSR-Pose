@@ -1,0 +1,14 @@
+{
+ "RTMPose-t": {
+  "gflops": 0.35879616,
+  "params_m": 3.337007
+ },
+ "RTMPose-s": {
+  "gflops": 0.682181248,
+  "params_m": 5.473251
+ },
+ "RTMPose-m": {
+  "gflops": 1.928656512,
+  "params_m": 13.587611
+ }
+}

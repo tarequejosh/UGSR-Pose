@@ -149,6 +149,10 @@ class UGSRHead(RTMCCHead):
             raise ValueError(f'Unknown select mode {mode}')
         return key.topk(k, dim=1).indices
 
+    def _refiner_input(self, feats, batch_data_samples) -> Tensor:
+        """What the refiner looks at: the fine feature map (subclasses may differ)."""
+        return feats[0]
+
     def refine(self, fine_feat: Tensor, info: dict, select: Optional[Tensor],
                gate: bool = False) -> dict:
         """Apply the refiner to the selected joints and scatter results back to [B, K].
@@ -162,6 +166,7 @@ class UGSRHead(RTMCCHead):
         mask = torch.zeros(B, K, dtype=torch.bool, device=coarse.device)
         applied = torch.zeros(B, K, dtype=torch.bool, device=coarse.device)
         log_b_full = coarse.new_full((B, K), float('nan'))
+        log_b0_full = coarse.new_full((B, K), float('nan'))
         if select is not None:
             delta, log_b, log_b0 = self.refiner(fine_feat, coarse, info['signals'], select)
             if gate:
@@ -174,7 +179,10 @@ class UGSRHead(RTMCCHead):
             mask = mask.scatter(1, select, torch.ones_like(select, dtype=torch.bool))
             applied = applied.scatter(1, select, keep)
             log_b_full = log_b_full.scatter(1, select, log_b)
+            if log_b0 is not None:
+                log_b0_full = log_b0_full.scatter(1, select, log_b0)
         return dict(delta=delta_full, mask=mask, applied=applied, log_b=log_b_full,
+                    log_b0=log_b0_full,
                     refined=coarse + delta_full)
 
     # ------------------------------------------------------------------ inference
@@ -199,14 +207,16 @@ class UGSRHead(RTMCCHead):
 
         preds = self.decode((pred_x, pred_y))
         info = self.coarse_from_logits(pred_x, pred_y)
-        out = self.refine(base_feats[0], info, self.select_joints(info, k, mode), gate=gate)
+        out = self.refine(self._refiner_input(base_feats, batch_data_samples), info,
+                          self.select_joints(info, k, mode), gate=gate)
 
         delta = to_numpy(out['delta'])
         fields = dict(keypoint_uncertainty=to_numpy(info['spread']),
                       refined_mask=to_numpy(out['mask']),
                       refine_applied=to_numpy(out['applied']),
                       refine_delta=delta,
-                      refined_log_b=to_numpy(out['log_b']))
+                      refined_log_b=to_numpy(out['log_b']),
+                      refined_log_b0=to_numpy(out['log_b0']))
         for i, inst in enumerate(preds):
             # Keypoints are still in input-crop space here; the pose estimator maps them to
             # the image afterwards, so the correction is added in the same space.
@@ -244,7 +254,8 @@ class UGSRHead(RTMCCHead):
             else:
                 select = self.select_joints(info, max(self.default_k, 1), 'spread')
 
-        delta, log_b, log_b0 = self.refiner(feats[0], info['coarse'], info['signals'], select)
+        delta, log_b, log_b0 = self.refiner(self._refiner_input(feats, batch_data_samples),
+                                            info['coarse'], info['signals'], select)
         coarse_sel = JointRefiner._gather(info['coarse'], select)
         target = JointRefiner._gather(gt, select)
         w = torch.gather(weights, 1, select)
@@ -270,3 +281,32 @@ class UGSRHead(RTMCCHead):
                 losses['err_gated_px'] = (err_gated * w).sum() / denom
                 losses['gate_keep'] = (keep * w).sum() / denom
         return losses
+
+
+@MODELS.register_module()
+class UGSRPatchHead(UGSRHead):
+    """UGSRHead whose refiner reads high-resolution image patches (``PatchRefiner``)
+    instead of backbone features. Needs ``TopdownAffineHR`` in the pipeline and
+    ``'img_hr'`` in ``PackPoseInputs.meta_keys``.
+
+    Args:
+        patch_cfg: keyword arguments for :class:`PatchRefiner`.
+        Other arguments as :class:`UGSRHead` (``refiner_cfg`` is ignored).
+    """
+
+    def __init__(self, *args, patch_cfg: Optional[dict] = None, **kwargs):
+        kwargs.pop('refiner_cfg', None)
+        super().__init__(*args, refiner_cfg=dict(hidden_dims=8, patch_size=1,
+                                                 predict_coarse_unc=True), **kwargs)
+        from .patch_refiner import PatchRefiner
+        self.refiner = PatchRefiner(num_joints=self.out_channels,
+                                    input_size=tuple(self.input_size), **(patch_cfg or {}))
+
+    def _refiner_input(self, feats, batch_data_samples) -> Tensor:
+        dev = feats[0].device if isinstance(feats, (list, tuple)) else feats.device
+        if isinstance(feats, (list, tuple)) and isinstance(feats[0], (list, tuple)):
+            dev = feats[0][0].device
+        imgs = [d.metainfo['img_hr'] for d in batch_data_samples]  # BGR uint8 [H, W, 3]
+        imgs = [torch.as_tensor(i) for i in imgs]
+        t = torch.stack(imgs).to(dev, non_blocking=True).permute(0, 3, 1, 2)
+        return t[:, [2, 1, 0]].float()  # RGB 0-255
