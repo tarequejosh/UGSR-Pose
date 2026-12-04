@@ -31,6 +31,7 @@ def main():
     ap.add_argument('--img-prefix', default=None, help='e.g. train2017/')
     ap.add_argument('--tag', required=True)
     ap.add_argument('--max-batches', type=int, default=0)
+    ap.add_argument('--no-flip', action='store_true', help='deployed path: no flip test')
     args = ap.parse_args()
     setup()
     import torch
@@ -50,7 +51,7 @@ def main():
     if args.max_batches:  # a reproducible random subset instead of the first images
         cfg.test_dataloader.sampler = dict(type='DefaultSampler', shuffle=True, seed=0,
                                            round_up=False)
-    cfg.model.test_cfg.update(refine_k=17, select='all', gate=False, flip_test=True)
+    cfg.model.test_cfg.update(refine_k=17, select='all', gate=False, flip_test=not args.no_flip)
     model = init_model(cfg, args.checkpoint, device='cuda:0').eval()
     W, H = (int(v) for v in model.head.input_size)
     loader = Runner.build_dataloader(cfg.test_dataloader)

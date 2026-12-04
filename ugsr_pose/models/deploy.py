@@ -5,8 +5,8 @@
       1. crop each person (256x192)                          crop_affine / GridSample
       2. RTMPose-s (backbone + SimCC head), no flip           -> coarse joints, spread, score
       3. select K joints per person                           TopK
-      4. cut a PxP patch around each selected joint straight from the frame, at hr_factor
-         times the model's input resolution                   crop_affine / GridSample
+      4. crop the person at hr_factor x the input size and cut a PxP patch around each
+         selected joint from it (as in training)                  GridSample x2
       5. PatchRefiner on the P*K patches                      -> delta, log_b, log_b0
       6. gate: keep the correction only if log_b < log_b0     Where / Scatter
 The selection rule is 'learned' (``RefinabilitySelector``, a tiny MLP on the RTMPose
@@ -56,11 +56,13 @@ class SelectiveRefinePipeline(nn.Module):
         ref = self.refiner
         centre = torch.gather(coarse, 1, sel.unsqueeze(-1).expand(-1, -1, 2))   # input px
         ctx = ref._context(coarse, info['signals'], sel, centre)
-        c_img = torch.gather(kp_img, 1, sel.unsqueeze(-1).expand(-1, -1, 2)).reshape(-1, 2)
-        # patch of P_hr pixels covering P_hr / hr_factor input px = that many * scale/W image px
-        side = ref.patch_size / ref.hr_factor * (scale[:, 0] / self.W)           # [P]
-        s_img = side.repeat_interleave(self.k).unsqueeze(-1).expand(-1, 2)
-        patches = crop_affine(frame, c_img, s_img, (ref.patch_size, ref.patch_size))
+        # Same two-step sampling as in training (TopdownAffineHR + PatchRefiner.crop_patches):
+        # the person crop at hr_factor x the input size, then patches from it. Cutting the
+        # patches straight from the frame (one resampling) changes the image statistics
+        # enough to lose most of the refiner's gain.
+        f = ref.hr_factor
+        img_hr = crop_affine(frame, center, scale, (int(round(self.H * f)), int(round(self.W * f))))
+        patches = ref.crop_patches(img_hr, centre)
         delta, log_b, log_b0 = ref.forward_patches(patches, ctx)                 # input px
         if self.gate:
             delta = delta * (log_b < log_b0).unsqueeze(-1).to(delta.dtype)

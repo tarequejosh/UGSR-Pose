@@ -30,7 +30,7 @@ def main():
     ap.add_argument('--people', type=int, nargs='+', default=[1, 4, 8])
     ap.add_argument('--iters', type=int, default=200)
     ap.add_argument('--fp16', action='store_true')
-    ap.add_argument('--selector', default='work_dirs/selector/selector_patch.pth')
+    ap.add_argument('--selector', default='work_dirs/selector/selector_patch_noflip.pth')
     args = ap.parse_args()
     setup()
     import torch

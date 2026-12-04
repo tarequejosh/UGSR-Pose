@@ -74,7 +74,14 @@ python tools/analysis/collect_refiner.py --config %C% --checkpoint %K% --ann-fil
 python tools/analysis/train_selector.py
 python tools/analysis/eval_selector.py
 python tools/analysis/eval_selector.py --cache results/cache/zoom_patch_det.npz --budgets 3 5 --out results/selector_eval_det.json
+:: no-flip variant (the deployed path has no flip test); this selector is the deploy default
+python tools/analysis/collect_refiner.py --config %C% --checkpoint %K% --ann-file annotations/person_keypoints_train2017.json --img-prefix train2017/ --max-batches 200 --no-flip --tag patch_train_sub_noflip
+python tools/analysis/collect_refiner.py --config %C% --checkpoint %K% --no-flip --tag patch_gt_noflip
+python tools/analysis/train_selector.py --cache results/cache/zoom_patch_train_sub_noflip.npz --out work_dirs/selector/selector_patch_noflip.pth
+python tools/analysis/eval_selector.py --cache results/cache/zoom_patch_gt_noflip.npz --selector work_dirs/selector/selector_patch_noflip.pth --out results/selector_eval_noflip.json
+python tools/analysis/eval_selector.py --cache results/cache/zoom_patch_gt_noflip.npz --out results/selector_eval_noflip_mismatch.json
 python tools/analysis/seed_summary.py
+python tools/analysis/ap_uncertainty.py        :: half-sampling CI of the AP differences
 ```
 
 ## 6. Deployment (FINDINGS §5.3, §6)
@@ -83,8 +90,11 @@ python tools/analysis/seed_summary.py
 python tools/analysis/benchmark_e2e.py --patch-ckpt %K%                    :: GPU, fp32
 python tools/analysis/benchmark_e2e.py --patch-ckpt %K% --fp16
 python tools/analysis/benchmark_e2e.py --patch-ckpt %K% --device cpu --iters 40 --people 1 4
-python tools/deploy/export_onnx.py --ckpt %K% --k 3                        :: + onnxruntime check
-python tools/deploy/eval_pipeline.py --ckpt %K% --k 0 3                    :: deployable path, full val2017
+python tools/deploy/export_onnx.py --ckpt %K% --k 0                        :: + onnxruntime check
+python tools/deploy/export_onnx.py --ckpt %K% --k 3
+python tools/deploy/eval_pipeline.py --ckpt %K% --k 0 3 5 17               :: deployable path, full val2017
+python tools/deploy/eval_pipeline.py --ckpt %K% --k 3 --onnx deploy/ugsr_s_patch_learned_k3_p1.onnx
+python tools/deploy/deploy_gain.py --ks 3 5 17                             :: per-joint gain + CI
 ```
 On a Jetson (not done yet): copy `deploy/ugsr_s_patch_learned_k3_p1.onnx`, then
 `trtexec --onnx=ugsr_s_patch_learned_k3_p1.onnx --fp16 --saveEngine=ugsr.engine` and time it

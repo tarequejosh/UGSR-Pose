@@ -149,7 +149,28 @@ random/own +0.0002 [+0.0001, +0.0003]. All 17 joints: +0.0007 [+0.0005, +0.0010]
 
 ### 5.2 Detector boxes
 
-DET_RESULT
+Faster R-CNN person boxes (torchvision, `tools/analysis/detect_persons.py`), flip test, full
+val2017. Nothing was re-tuned on detector boxes: the selector (trained on train2017 with GT
+boxes) and the refiner are applied as they are. Base RTMPose-s AP 0.7139 (published: 0.716
+with MMDet boxes); RTMPose-t 0.6802, RTMPose-m 0.7465.
+
+Patch refiner, own gate (`eval_selector.py --cache results/cache/zoom_patch_det.npz`):
+
+| Selection | K = 3: AP (Δ) | joints kept / person | K = 5: AP (Δ) |
+|---|---|---|---|
+| random | 0.7141 (+0.0002) | 2.15 | 0.7144 (+0.0005) |
+| lowest confidence | 0.7142 (+0.0003) | 2.46 | 0.7144 (+0.0005) |
+| largest spread | 0.7146 (+0.0007) | 2.58 | 0.7146 (+0.0007) |
+| **learned selector (in-graph MLP)** | **0.7154 (+0.0014)** | 2.50 | **0.7154 (+0.0014)** |
+
+Zoomed second look (z = 0.6), selector and gate trained on GT-box val halves and applied
+unchanged (`learned_policy.py --apply-cache results/cache/zoom_s_det.npz`): learned/learned
+K = 3 0.7168 (+0.0029); spread/learned K = 3 0.7152 (+0.0013); random/learned 0.7157;
+with the hand-made spread gate every rule *loses* AP at K = 3 (−0.0005 to −0.0050).
+
+The ranking of selection rules carries over to detector boxes (learned > spread >
+confidence ≈ random), and the gain is about two-thirds of the GT-box gain. It remains
+small next to RTMPose-m (+0.033 AP on the same boxes).
 
 ### 5.3 Is it worth the computation?
 
@@ -184,4 +205,38 @@ in the timed graph; spread top-K is used there (same cost class).
 
 ## 6. Deployment
 
-DEPLOY_RESULTS
+`ugsr_pose/models/deploy.py` (`SelectiveRefinePipeline`) is the whole path as one graph:
+frame + person boxes → person crop → RTMPose-s → in-graph selector (MLP, 22→64→64→1) →
+TopK → high-resolution patches → refiner → gate → keypoints in image coordinates. It exports
+to ONNX opset 17 using only standard operators: GridSample, TopK, GatherElements,
+ScatterElements, Conv, MatMul and similar (`tools/deploy/export_onnx.py`). `affine_grid`
+was replaced by an explicit sampling grid because it does not export.
+
+**Deployable accuracy** (`tools/deploy/eval_pipeline.py`, full val2017, GT boxes, **no flip
+test**, no-flip-trained selector, own gate):
+
+| K | AP | per-joint ΔKS vs K = 0 (95% image-bootstrap CI) |
+|---|---|---|
+| 0 (RTMPose-s alone) | 0.7214 | — |
+| 3 | 0.7226 | +0.0007 [+0.0005, +0.0009] |
+| 5 | 0.7226 | +0.0008 [+0.0006, +0.0010] |
+| 17 | 0.7226 | +0.0009 [+0.0007, +0.0012] |
+| 3, through onnxruntime | 0.7225 | — |
+
+* **ONNX vs PyTorch.**
+  * On a test image the outputs agree to 3e-5 px.
+  * Over all 6,352 val people, 0.4% of joints differ by more than 1 px. These are near-ties
+    in the SimCC argmax or in the TopK selection, which floating-point differences flip.
+  * AP is 0.7225 vs 0.7226.
+* **The gain matches the research path.** The research path (flip test, cached features)
+  gives +0.0006 [+0.0004, +0.0008] at K = 3. Without flip the base model is weaker, and the
+  deployed refiner recovers a little more of the K = 17 gain at K = 3.
+* **Lesson: resample patches the way the refiner was trained.** The first version of the
+  pipeline cut each patch from the frame in one bilinear resampling. During training the
+  refiner sees two: person crop at 2×, then patch. With the one-step patches the gain fell
+  to +0.0002 ΔKS, about a third of the gain. With two-step sampling, as in training, the
+  whole gain returned. The refiner is sensitive to small changes in its input statistics.
+* **Not done: Jetson / TensorRT.** No Jetson was available. Every latency in this report
+  is a desktop measurement (§5.3). The ONNX files in `deploy/` and the `trtexec`
+  commands in `docs/REPRODUCE.md` are ready for that measurement, which is needed before
+  making any edge-device claim.
