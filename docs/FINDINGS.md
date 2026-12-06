@@ -295,3 +295,55 @@ test**, no-flip-trained selector, own gate):
   is a desktop measurement (§5.3). The ONNX files in `deploy/` and the `trtexec`
   commands in `docs/REPRODUCE.md` are ready for that measurement, which is needed before
   making any edge-device claim.
+
+## 7. Person-level cascade (tested after §5; negative)
+
+`tools/analysis/cascade.py`, `results/cascade/*.json`. Selective refinement loses on latency
+because its cost is mostly fixed (§5.3). So I tested selecting at the level of whole people
+instead. A cheap model (RTMPose-t or -s) runs on every person, and RTMPose-m runs only on the
+fraction f of people a router picks. Router inputs are the cheap model's outputs only
+(sorted and per-joint scores and spreads, box shape, extent). It is a gradient-boosted
+regressor of the per-person OKS gain. Two training regimes were tried: cross-fitted on
+val2017 halves, or trained on 25,600 train2017 people (`--train-cheap`). The two give the
+same results to within 0.001 AP.
+
+The fair comparator is the **model-scaling frontier**: the piecewise-linear AP of
+t → s → m at the same GFLOPs. It can be realised by running s or m per person at random,
+which costs less than the cascade, since the cascade runs the cheap model on everyone.
+
+GT boxes, flip test. Cascade GFLOPs = cheap + f × 1.929:
+
+| Cascade | f | GFLOPs | learned router | random | oracle | frontier at same GFLOPs |
+|---|---|---|---|---|---|---|
+| s → m | 0.1 | 0.87 | 0.7400 | 0.7380 | 0.7576 | 0.7383 |
+| s → m | 0.2 | 1.07 | 0.7451 | 0.7418 | 0.7678 | 0.7434 |
+| s → m | 0.3 | 1.26 | 0.7475 | 0.7446 | 0.7740 | 0.7485 |
+| s → m | 0.5 | 1.65 | 0.7530 | 0.7519 | 0.7800 | 0.7587 |
+| t → m | 0.2 | 0.74 | 0.7191 | 0.7107 | 0.7491 | 0.7349 |
+| t → m | 0.3 | 0.94 | 0.7282 | 0.7172 | 0.7613 | 0.7400 |
+| t → m | 0.5 | 1.32 | 0.7429 | 0.7329 | 0.7750 | 0.7502 |
+
+* **The learned router is better than random routing.** Against the straight line between
+  the two models, the half-sampling 95% CI is clear of zero:
+  * s → m: +0.0045 [+0.0020, +0.0070] at f = 0.3;
+  * t → m: +0.0101 [+0.0066, +0.0136] at f = 0.3.
+* **It is not better than model scaling.**
+  * s → m is at most +0.0017 above the frontier (f ≤ 0.2, within the AP noise of §5.1) and
+    below it from f = 0.3.
+  * t → m is 0.007–0.016 below the frontier everywhere.
+* **The oracle shows large headroom.** With perfect routing, 20% of people sent from s to m
+  would beat RTMPose-m on everyone (0.7678 vs 0.7662). But which people the bigger model
+  will fix is mostly not predictable from the cheap model's outputs.
+* **Detector boxes break it** (router trained on GT boxes, applied unchanged).
+  * Learned, confidence and spread routing all do *worse than random*. For example, s → m at
+    f = 0.3 gives learned 0.7207, confidence 0.7149, random 0.7244, frontier 0.7290.
+  * With detector boxes the least confident "people" are often false or poor detections.
+    Sending them to a better pose model does not raise AP.
+  * A router trained on detector boxes might fix the ranking, but the GT-box result already
+    shows its best case is about the frontier.
+
+Conclusion: in this setting, adaptive computation does not beat choosing a larger model,
+whether per joint (§5) or per person (§7). The consistent positive finding is narrower. When
+extra computation has to be allocated, a small learned predictor of *benefit* allocates it
+better than uncertainty or confidence does. This holds at the joint level (§5.1, all seeds)
+and at the person level with GT boxes (§7).

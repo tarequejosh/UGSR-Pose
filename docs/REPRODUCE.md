@@ -100,6 +100,21 @@ On a Jetson (not done yet): copy `deploy/ugsr_s_patch_learned_k3_p1.onnx`, then
 `trtexec --onnx=ugsr_s_patch_learned_k3_p1.onnx --fp16 --saveEngine=ugsr.engine` and time it
 with `trtexec --loadEngine=ugsr.engine`; compare with the same export at `--k 0`.
 
+## 7. Person-level cascade (FINDINGS §7)
+
+```
+set A=--ann-file annotations/person_keypoints_train2017.json --img-prefix train2017/ --max-batches 400 --zooms
+python tools/analysis/collect_zoom.py %A% --tag s_train_sub
+python tools/analysis/collect_zoom.py --config configs/baselines/rtmpose-m_coco_256x192.py --checkpoint checkpoints/rtmpose-m_coco_256x192.pth %A% --tag m_train_sub
+python tools/analysis/collect_zoom.py --config configs/baselines/rtmpose-t_coco_256x192.py --checkpoint checkpoints/rtmpose-t_coco_256x192.pth %A% --tag t_train_sub
+python tools/analysis/cascade.py --name s_to_m_gt --draws 30
+python tools/analysis/cascade.py --cheap results/cache/zoom_t_gt.npz --better results/cache/zoom_m_gt.npz --models t,m --name t_to_m_gt --draws 30
+python tools/analysis/cascade.py --train-cheap results/cache/zoom_s_train_sub.npz --train-better results/cache/zoom_m_train_sub.npz --name s_to_m_gt_trainrouter
+python tools/analysis/cascade.py --cheap results/cache/zoom_t_gt.npz --better results/cache/zoom_m_gt.npz --models t,m --train-cheap results/cache/zoom_t_train_sub.npz --train-better results/cache/zoom_m_train_sub.npz --name t_to_m_gt_trainrouter
+python tools/analysis/cascade.py --apply-cheap results/cache/zoom_s_det.npz --apply-better results/cache/zoom_m_det.npz --name s_to_m_det
+python tools/analysis/cascade.py --cheap results/cache/zoom_t_gt.npz --better results/cache/zoom_m_gt.npz --apply-cheap results/cache/zoom_t_det.npz --apply-better results/cache/zoom_m_det.npz --models t,m --name t_to_m_det
+```
+
 ## Tests
 
 ```

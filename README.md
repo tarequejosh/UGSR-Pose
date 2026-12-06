@@ -17,7 +17,11 @@ selected joints**.
 >   by SimCC spread are unlabelled (out of frame / fully hidden); a small learned
 >   "refinability" selector, trained on train2017, gets ~91% of the all-joints gain at K = 3;
 > * per FLOP this is slightly better than scaling RTMPose-s up, but on measured CPU latency
->   RTMPose-m is the better use of the time. Jetson numbers are still to be measured.
+>   RTMPose-m is the better use of the time. Jetson numbers are still to be measured;
+> * a person-level cascade (cheap model for everyone, RTMPose-m for routed people) does not
+>   beat model scaling either, and with detector boxes its routing is worse than random
+>   (FINDINGS §7). The robust finding is that a learned predictor of *benefit* allocates
+>   extra compute better than uncertainty does.
 >
 > Documents: `docs/FINDINGS.md` (results), `docs/METHOD.md` (architecture),
 > `docs/PROTOCOL.md` (evaluation rules), `docs/LITERATURE.md` (related work, novelty),

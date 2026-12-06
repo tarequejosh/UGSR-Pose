@@ -63,6 +63,9 @@ def main():
         ds.data_prefix = dict(img=args.img_prefix)
     if args.bbox_file:
         ds.bbox_file = args.bbox_file
+    if args.max_batches:  # a reproducible random subset (same people for every model)
+        cfg.test_dataloader.sampler = dict(type='DefaultSampler', shuffle=True, seed=0,
+                                           round_up=False)
     model = init_model(cfg, args.checkpoint, device='cuda:0').eval()
     head = model.head
     flip_idx = model.dataset_meta['flip_indices']
