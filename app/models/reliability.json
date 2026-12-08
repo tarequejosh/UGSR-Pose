@@ -1,0 +1,15 @@
+{
+ "coef": [
+  5.323565015781523,
+  -1.2547612412801816
+ ],
+ "intercept": -4.142826829002549,
+ "features": [
+  "score",
+  "log(spread_px / person_box_height_px)"
+ ],
+ "target": "per-joint OKS > 0.5 (COCO val2017, labelled joints, no flip)",
+ "test_auroc": 0.9000992930680498,
+ "test_ece": 0.006483926675487718,
+ "base_rate": 0.9241190783742378
+}

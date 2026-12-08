@@ -17,3 +17,7 @@ results/cache/
 Thumbs.db
 .vscode/
 .idea/
+
+# demo models (large; build with tools/deploy/export_demo.py) and packaged demo
+/app/models/*.onnx
+/dist/

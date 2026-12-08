@@ -23,8 +23,9 @@ from .zoom import crop_affine
 class SelectiveRefinePipeline(nn.Module):
 
     def __init__(self, pose_model: nn.Module, k: int = 3, select: str = 'spread',
-                 gate: bool = True, selector: nn.Module = None):
+                 gate: bool = True, selector: nn.Module = None, details: bool = False):
         super().__init__()
+        self.details = details  # also return coarse joints, selection, gate (for the live demo)
         assert select != 'learned' or selector is not None, "select='learned' needs a selector"
         self.selector = selector
         self.model = pose_model
@@ -44,7 +45,11 @@ class SelectiveRefinePipeline(nn.Module):
         size = coarse.new_tensor([self.W, self.H])
         to_img = scale[:, None] / size                                           # [P,1,2]
         kp_img = coarse * to_img + center[:, None] - 0.5 * scale[:, None]
+        spread_img = spread * to_img[..., 0]                                       # image px
         if self.k <= 0:
+            if self.details:
+                z = torch.zeros_like(score[:, :1])
+                return kp_img, score, spread_img, kp_img, z.long(), z, z
             return kp_img, score, spread
         if self.select == 'learned':
             key = self.selector(coarse, score, spread, scale)
@@ -68,5 +73,10 @@ class SelectiveRefinePipeline(nn.Module):
             delta = delta * (log_b < log_b0).unsqueeze(-1).to(delta.dtype)
         d_img = delta * to_img                                                   # [P,K,2]
         upd = torch.gather(kp_img, 1, sel.unsqueeze(-1).expand(-1, -1, 2)) + d_img
+        coarse_img = kp_img
         kp_img = kp_img.scatter(1, sel.unsqueeze(-1).expand(-1, -1, 2), upd)
+        if self.details:
+            keep = (log_b < log_b0).to(score.dtype) if self.gate else torch.ones_like(log_b)
+            b_img = log_b.exp() * to_img[..., 0]          # refined-position Laplace scale, image px
+            return kp_img, score, spread_img, coarse_img, sel, keep, b_img
         return kp_img, score, spread
