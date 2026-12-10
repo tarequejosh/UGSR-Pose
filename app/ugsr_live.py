@@ -2,7 +2,9 @@
 
 Runs on a laptop CPU (macOS, Windows, Linux) with only numpy, OpenCV and onnxruntime.
 
-    python ugsr_live.py                          # webcam
+    python ugsr_live.py                          # webcam (models download on first run)
+    python ugsr_live.py --list-cameras           # which camera index is which
+    python ugsr_live.py --source 1               # another camera (e.g. if 0 is an iPhone)
     python ugsr_live.py --source clip.mp4 --save out.mp4
     python ugsr_live.py --source photos/         # a folder of images (any key = next)
 
@@ -23,8 +25,13 @@ Keys: q / Esc quit | r refinement on/off | u uncertainty discs on all joints |
       z move workspace left/right | s screenshot | space pause
 """
 import argparse
+import hashlib
 import json
+import subprocess
+import sys
 import time
+import urllib.request
+import zipfile
 from pathlib import Path
 
 import cv2
@@ -33,6 +40,84 @@ import onnxruntime as ort
 
 HERE = Path(__file__).resolve().parent
 DISC = 1.0  # disc radius = DISC x spread: contains the true joint for 90% of labelled COCO joints
+MODELS = HERE / 'models'
+MODEL_FILES = ('person_detector_yolox_tiny.onnx', 'ugsr_pose_k3.onnx', 'ugsr_pose_k0.onnx')
+RELEASE_ZIP = 'https://github.com/tarequejosh/UGSR-Pose/releases/download/v0.2.0/ugsr_live_demo.zip'
+RELEASE_SHA256 = '5d871492f97e6f745eb5cda491a95da7e470d1a9244d861e22b0c2d1fb70c6f0'
+
+
+def ensure_models():
+    """The ONNX models are not in git (60 MB): fetch them from the GitHub release once."""
+    missing = [f for f in MODEL_FILES if not (MODELS / f).exists()]
+    if not missing:
+        return
+    print(f'First run: downloading the models (60 MB) from\n  {RELEASE_ZIP}', flush=True)
+    tmp = MODELS / '_models_download.zip'
+    try:
+        def hook(n, bs, total):
+            if total > 0 and n % 50 == 0:
+                print(f'\r  {min(n * bs / total, 1) * 100:5.1f}%', end='', flush=True)
+        urllib.request.urlretrieve(RELEASE_ZIP, tmp, hook)
+        print()
+    except Exception as e:  # python.org builds on macOS often have no SSL certificates
+        print(f'\n  Python download failed ({e}); trying curl ...', flush=True)
+        if subprocess.call(['curl', '-fL', '--progress-bar', '-o', str(tmp), RELEASE_ZIP]) != 0:
+            tmp.unlink(missing_ok=True)
+            raise SystemExit('Could not download the models. Download ugsr_live_demo.zip from the '
+                             'GitHub release page (v0.2.0) and copy its models/*.onnx into '
+                             f'{MODELS}')
+    h = hashlib.sha256(tmp.read_bytes()).hexdigest()
+    if h != RELEASE_SHA256:
+        tmp.unlink(missing_ok=True)
+        raise SystemExit(f'Downloaded file is corrupt (sha256 {h}); please run again.')
+    with zipfile.ZipFile(tmp) as z:
+        for f in missing:
+            part = MODELS / (f + '.part')
+            part.write_bytes(z.read('ugsr_live/models/' + f))
+            part.replace(MODELS / f)
+    tmp.unlink()
+    print('  models ready.', flush=True)
+
+
+def camera_hint(idx):
+    if sys.platform == 'darwin':
+        return (f'Cannot read from camera {idx}.\n'
+                '  1. System Settings > Privacy & Security > Camera: switch ON your terminal app\n'
+                '     (Terminal, iTerm or VS Code), then QUIT the terminal completely (Cmd+Q),\n'
+                '     reopen it and run again.\n'
+                '  2. If an iPhone is nearby, Continuity Camera may take index 0: run\n'
+                '     python ugsr_live.py --list-cameras   and then   --source 1\n'
+                '  3. Close other apps using the camera (Zoom, Teams, FaceTime, Photo Booth).')
+    return f'Cannot read from camera {idx} (is another app using it? try --source 1)'
+
+
+def open_camera(idx, wait=8.0):
+    """Open a webcam; on macOS the first frames can be empty while the camera starts."""
+    backend = cv2.CAP_AVFOUNDATION if sys.platform == 'darwin' else cv2.CAP_ANY
+    cap = cv2.VideoCapture(idx, backend)
+    if not cap.isOpened():
+        return None
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+    t = time.time()
+    while time.time() - t < wait:
+        ok, f = cap.read()
+        if ok and f is not None and f.size:
+            return cap
+        time.sleep(0.1)
+    cap.release()
+    return None
+
+
+def list_cameras(n=5):
+    for i in range(n):
+        cap = open_camera(i, wait=3.0)
+        if cap is None:
+            print(f'camera {i}: not available')
+            continue
+        ok, f = cap.read()
+        print(f'camera {i}: {f.shape[1]}x{f.shape[0]}' if ok else f'camera {i}: opens, no frames')
+        cap.release()
 
 
 def session(path, providers):
@@ -84,7 +169,7 @@ class UGSRPose:
     def __init__(self, path_k3, path_k0, providers):
         self.k3 = session(path_k3, providers)
         self.k0 = session(path_k0, providers)
-        rel = json.load(open(HERE / 'models' / 'reliability.json'))
+        rel = json.load(open(MODELS / 'reliability.json'))
         self.coef, self.bias = np.array(rel['coef']), rel['intercept']
 
     @staticmethod
@@ -247,19 +332,27 @@ def frames(source):
         for f in files:
             yield cv2.imread(str(f)), True, f.stem
         return
-    cap = cv2.VideoCapture(int(source) if str(source).isdigit() else str(source))
-    if str(source).isdigit():
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-    if not cap.isOpened():
-        hint = (' (macOS: allow camera access for your terminal app in System Settings > '
-                'Privacy & Security > Camera, then restart the terminal)') if str(source).isdigit() else ''
-        raise SystemExit(f'cannot open {source}{hint}')
+    webcam = str(source).isdigit()
+    if webcam:
+        cap = open_camera(int(source))
+        if cap is None:
+            raise SystemExit(camera_hint(source))
+    else:
+        cap = cv2.VideoCapture(str(source))
+        if not cap.isOpened():
+            raise SystemExit(f'cannot open {source}')
+    fails = 0
     while True:
         ok, f = cap.read()
-        if not ok:
-            break
-        yield (cv2.flip(f, 1) if str(source).isdigit() else f), False, None
+        if not ok or f is None:
+            fails += 1
+            if not webcam or fails > 50:  # a webcam may drop a frame now and then
+                break
+            time.sleep(0.02)
+            continue
+        fails = 0
+        yield (cv2.flip(f, 1) if webcam else f), False, None
+    cap.release()
 
 
 def main():
@@ -270,10 +363,14 @@ def main():
     ap.add_argument('--max-width', type=int, default=1280)
     ap.add_argument('--zone', default='right', choices=['right', 'left'])
     ap.add_argument('--coreml', action='store_true', help='try the CoreML provider (macOS)')
+    ap.add_argument('--list-cameras', action='store_true', help='probe camera indices 0-4 and exit')
     args = ap.parse_args()
+    if args.list_cameras:
+        return list_cameras()
+    ensure_models()
     prov = (['CoreMLExecutionProvider'] if args.coreml else []) + ['CPUExecutionProvider']
-    det = Detector(HERE / 'models' / 'person_detector_yolox_tiny.onnx', prov)
-    pose = UGSRPose(HERE / 'models' / 'ugsr_pose_k3.onnx', HERE / 'models' / 'ugsr_pose_k0.onnx', prov)
+    det = Detector(MODELS / 'person_detector_yolox_tiny.onnx', prov)
+    pose = UGSRPose(MODELS / 'ugsr_pose_k3.onnx', MODELS / 'ugsr_pose_k0.onnx', prov)
     warm = np.full((720, 1280, 3), 114, np.uint8)  # first ONNX runs are slow: warm up
     for _ in range(2):
         det(warm)
@@ -281,6 +378,12 @@ def main():
             pose(warm, np.array([[400, 100, 700, 650]], np.float32), r)
     refine, discs, zone, paused = True, False, args.zone, False
     writer, fps, shot = None, 0.0, 0
+    win = 'UGSR-Pose live (q to quit)'
+    if not args.no_display:  # resizable window: a 13-inch MacBook screen is ~1470 points wide
+        cv2.namedWindow(win, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
+    sized = False
+    print('Running. Click the video window, then: q quit | r refinement | u discs | '
+          'z move workspace | s screenshot | space pause', flush=True)
     for bgr, still, stem in frames(args.source):
         if bgr is None:
             continue
@@ -322,7 +425,11 @@ def main():
                 writer.write(canvas)
         if args.no_display:
             continue
-        cv2.imshow('UGSR-Pose live (q to quit)', canvas)
+        if not sized:
+            s = min(1.0, 1360 / canvas.shape[1])
+            cv2.resizeWindow(win, int(canvas.shape[1] * s), int(canvas.shape[0] * s))
+            sized = True
+        cv2.imshow(win, canvas)
         while True:
             k = cv2.waitKey(0 if still else 1) & 0xFF
             if k in (ord('q'), 27):

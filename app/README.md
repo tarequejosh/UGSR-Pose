@@ -14,16 +14,38 @@ The two differ exactly when uncertainty matters, for example a hidden hand near 
 
 ## Run on a MacBook (Apple Silicon or Intel)
 
+From a fresh clone, one command:
+
 ```bash
-cd ugsr_live                      # this folder
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python ugsr_live.py               # webcam; first start asks for camera permission
+git clone https://github.com/tarequejosh/UGSR-Pose.git
+cd UGSR-Pose
+bash app/run_mac.sh
 ```
 
-If the camera does not open, go to System Settings → Privacy & Security → Camera, allow your
-terminal app (Terminal / iTerm / VS Code), and restart it.
+The first run takes a minute or two. It creates `app/.venv`, installs numpy, OpenCV and
+onnxruntime (no PyTorch needed), and downloads the models (60 MB) from the GitHub release
+`v0.2.0`. The models are not stored in git. After that it starts in a few seconds.
+
+To do the same by hand:
+
+```bash
+cd app
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python ugsr_live.py
+```
+
+**If it does not work**
+
+| Symptom | Fix |
+|---|---|
+| `Cannot read from camera 0` | System Settings → Privacy & Security → Camera: switch on your terminal app (Terminal, iTerm or VS Code). Then quit the terminal completely (Cmd+Q), reopen it and run again. macOS only applies the permission after a restart of the app. |
+| The wrong camera opens (your iPhone) | Continuity Camera may take index 0. Run `python ugsr_live.py --list-cameras` (or `bash app/run_mac.sh --list-cameras`), then `--source 1`. |
+| Camera busy / black | Close Zoom, Teams, FaceTime, Photo Booth. |
+| `pip install` fails | Your Python is too old or too new for onnxruntime. `brew install python@3.12`, then `rm -rf app/.venv && bash app/run_mac.sh`. |
+| `CERTIFICATE_VERIFY_FAILED` | Handled: the app falls back to `curl`. Or run *Install Certificates.command* in your Python folder. |
+| Keys do nothing | Click on the video window first, then press the key. |
+| No download possible | Download `ugsr_live_demo.zip` from the GitHub release page and copy its `models/*.onnx` into `app/models/`. |
 
 Other inputs:
 

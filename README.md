@@ -6,6 +6,16 @@ Code for my MEXT research plan. A small pose model (RTMPose-s) predicts all 17 j
 estimates how uncertain each joint is, and spends extra computation **only on a few
 selected joints**.
 
+**Live demo on a Mac (webcam, CPU only):**
+
+```bash
+git clone https://github.com/tarequejosh/UGSR-Pose.git
+cd UGSR-Pose
+bash app/run_mac.sh        # first run: installs 3 packages and downloads the models (60 MB)
+```
+
+The demo needs no PyTorch. See `app/README.md` for keys and troubleshooting.
+
 > **Research status (Dec 2026): read `docs/FINDINGS.md` first.** The experiments changed
 > the method. In short:
 > * refiners that re-read RTMPose-s's own features never beat RTMPose-s (4 variants);
