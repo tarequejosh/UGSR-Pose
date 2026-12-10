@@ -522,6 +522,8 @@ class CareMode(Mode):
         if self.unknown_since is not None and t - self.unknown_since > 1.5:
             w = 'possible fall, ' if naive_fallen else ''
             return 'PLEASE CHECK', ORANGE, f'{w}person partly hidden ({why})', naive
+        if cur == 'unknown':
+            return 'UNCLEAR', (110, 110, 110), f'{why}; asks for a check after 1.5 s', naive
         return 'OK', (60, 170, 60), f'{cur}: {why}', naive
 
     def draw_scene(self, vis, out):
