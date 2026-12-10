@@ -1,16 +1,38 @@
 # UGSR-Pose live demo (macOS / Windows / Linux, CPU only)
 
-An uncertainty-aware **human–robot collaboration safety monitor**, built on the UGSR-Pose model.
-The webcam watches a person next to a (virtual) robot workspace:
+One pose model (RTMPose-s with uncertainty, learned joint selector and patch refiner) and
+**four applications** on top of it. Switch between them live with the keys `1`–`4`. Each one
+shows its decision next to the decision of a **naive system that ignores uncertainty**. The
+naive line turns yellow whenever the two disagree.
 
-| Robot state | When |
-|---|---|
-| **STOP** | a reliably detected wrist is inside the workspace |
-| **SLOW** | a wrist's uncertainty region reaches the workspace, or a wrist cannot be seen while the person is close to it |
-| **GO** | otherwise |
+| Key | Application | Decision | What the uncertainty changes |
+|---|---|---|---|
+| `1` | **Human–robot collaboration** | GO / SLOW / STOP for a robot workspace | A hidden or uncertain hand near the robot gives SLOW instead of GO |
+| `2` | **Home rehabilitation coach** | Joint angle with a 90% error bar, repetition counter, best range of motion. Exercises: arm raise, elbow curl, squat (`e` switches) | An angle is shown and a repetition counted only when the joints are reliable. Otherwise it says "can't see your elbow: step back" instead of giving wrong numbers. |
+| `3` | **Elderly care monitor** | Standing / sitting / bending / lying, a 60-second timeline, fall alert when standing or sitting turns into lying within about 1 s | A partly hidden body (blanket, furniture) gives PLEASE CHECK, not a false alarm and not a silent OK |
+| `4` | **Workplace ergonomics** | Posture risk LOW / MEDIUM / HIGH from upper arms, trunk and neck, in the spirit of RULA, and the time at each level | Each score is computed on 256 plausible poses. A body part that can't be seen gives "AT LEAST MEDIUM" or "INCOMPLETE" instead of a falsely reassuring LOW. |
 
-The panel also shows what a naive monitor, which uses the joint position only, would decide.
-The two differ exactly when uncertainty matters, for example a hidden hand near the robot.
+Each error bar comes from the model's own calibrated spread. The app draws 256 plausible poses
+from it and reports the 5–95% range of the measured angle.
+
+**These are demonstrations, not validated medical or safety products.** The pose model is
+trained on COCO (everyday photos), and none of the applications was tested with patients,
+residents or workers.
+
+### Showing it to an audience (about 4 minutes)
+
+| Mode | What to do | What to point out |
+|---|---|---|
+| `1` robot | Move your hand into the red box, then hide it behind your back while close to the box | STOP; then SLOW while the naive monitor says GO |
+| `2` coach | Arm raise: raise and lower one arm 3 times, then once with the arm out of the frame | Angle ± error bar, 3 repetitions; out of frame: CAN'T MEASURE, not a wrong count |
+| `2` coach, `e` | Elbow curl while seated | Works at a desk; the elbow angle follows your arm |
+| `3` care | Stand up and sit down; then cover your legs with the desk or a coat | The timeline changes colour; hidden hips give PLEASE CHECK |
+| `3` care | Fall: play a recording (below) | FALL DETECTED; compare with the naive box-shape rule |
+| `4` ergo | Stand sideways, bend forward and lift both arms above shoulder height | LOW → HIGH; each part's angle ± error |
+
+To show a fall without falling: at home, sit on your bed and drop sideways onto the pillow
+within one second. Record it with `python ugsr_live.py --mode care --save fall_demo.mp4`
+and play it back with `python ugsr_live.py --mode care --source fall_demo.mp4`.
 
 ## Run on a MacBook (Apple Silicon or Intel)
 
@@ -56,7 +78,10 @@ python ugsr_live.py --source photos/                  # a folder of images (any 
 python ugsr_live.py --zone left                       # workspace on the left
 ```
 
-Keys: `q` quit · `r` refinement on/off · `u` uncertainty discs on all joints ·
+Start in an application with `--mode robot|coach|care|ergo` (coach: `--exercise 0|1|2`).
+
+Keys: `1`–`4` application · `e` next exercise (coach) · `c` reset (coach, care, ergo) ·
+`q` quit · `r` refinement on/off · `u` uncertainty discs on all joints ·
 `z` move workspace · `s` screenshot · `space` pause.
 
 ## What is on the screen

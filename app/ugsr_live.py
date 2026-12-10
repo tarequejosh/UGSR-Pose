@@ -1,28 +1,30 @@
-"""UGSR-Pose live demo: uncertainty-aware pose estimation for human-robot collaboration.
+"""UGSR-Pose live: uncertainty-aware pose estimation, four applications, one model.
 
 Runs on a laptop CPU (macOS, Windows, Linux) with only numpy, OpenCV and onnxruntime.
 
     python ugsr_live.py                          # webcam (models download on first run)
+    python ugsr_live.py --mode coach             # start in another application
     python ugsr_live.py --list-cameras           # which camera index is which
     python ugsr_live.py --source 1               # another camera (e.g. if 0 is an iPhone)
     python ugsr_live.py --source clip.mp4 --save out.mp4
     python ugsr_live.py --source photos/         # a folder of images (any key = next)
 
-What it shows
-  * skeleton coloured by per-joint reliability, P(joint accurate), calibrated on COCO val2017
-  * the K = 3 joints per person that the learned selector sends to the high-resolution patch
-    refiner (cyan rings; the arrow is the correction, drawn 4x longer than it is)
-  * an uncertainty disc around each wrist: the predicted spread, which contains the true
-    joint for 90% of labelled COCO val2017 joints (calibrated, see README)
-  * a robot workspace (red box). Robot state:
-        STOP  a reliable wrist is inside the workspace
-        SLOW  a wrist's uncertainty disc reaches the workspace, or a wrist cannot be
-              seen while the person is close to it
-        GO    otherwise
-    next to the decision a naive monitor would take from the joint position alone.
+Applications (keys 1-4), each next to the decision of a naive system that ignores uncertainty:
+  1 robot   human-robot collaboration: GO / SLOW / STOP near a robot workspace
+  2 coach   home rehabilitation: joint angles with 90% error bars, repetition counter
+  3 care    elderly care: standing / sitting / bending / lying, fall alert, "please check"
+  4 ergo    workplace ergonomics: posture risk in the spirit of RULA, with uncertainty
 
-Keys: q / Esc quit | r refinement on/off | u uncertainty discs on all joints |
-      z move workspace left/right | s screenshot | space pause
+On every person: skeleton coloured by calibrated joint reliability P(accurate), the K = 3
+joints refined by the learned selector + patch refiner (cyan rings), and uncertainty discs
+that contain the true joint for 90% of labelled COCO val2017 joints.
+
+These are demonstrations, not validated medical or safety products: the pose model is
+trained on COCO (everyday photos).
+
+Keys: 1-4 application | r refinement on/off | u discs on all joints | s screenshot |
+      space pause | q / Esc quit | robot: z move workspace | coach: e next exercise, c reset |
+      care: c clear alert | ergo: c reset timer
 """
 import argparse
 import hashlib
@@ -38,8 +40,10 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+from applications import (CYAN, DISC, FONT, GREY, MODES, WHITE, WRISTS, YELLOW, CareMode,
+                          CoachMode, ErgoMode, RobotMode, rel_colour, text)
+
 HERE = Path(__file__).resolve().parent
-DISC = 1.0  # disc radius = DISC x spread: contains the true joint for 90% of labelled COCO joints
 MODELS = HERE / 'models'
 MODEL_FILES = ('person_detector_yolox_tiny.onnx', 'ugsr_pose_k3.onnx', 'ugsr_pose_k0.onnx')
 RELEASE_ZIP = 'https://github.com/tarequejosh/UGSR-Pose/releases/download/v0.2.0/ugsr_live_demo.zip'
@@ -125,22 +129,10 @@ def session(path, providers):
     # several sessions take turns: spinning worker threads would steal each other's CPU
     so.add_session_config_entry('session.intra_op.allow_spinning', '0')
     return ort.InferenceSession(str(path), sess_options=so, providers=providers)
-NAMES = ['nose', 'L eye', 'R eye', 'L ear', 'R ear', 'L shoulder', 'R shoulder', 'L elbow',
-         'R elbow', 'L wrist', 'R wrist', 'L hip', 'R hip', 'L knee', 'R knee', 'L ankle',
-         'R ankle']
 SKELETON = [(15, 13), (13, 11), (16, 14), (14, 12), (11, 12), (5, 11), (6, 12), (5, 6),
             (5, 7), (6, 8), (7, 9), (8, 10), (1, 2), (0, 1), (0, 2), (1, 3), (2, 4), (3, 5),
             (4, 6)]
-WRISTS = (9, 10)
-PANEL_W = 380
-FONT = cv2.FONT_HERSHEY_SIMPLEX
-GREEN, YELLOW, RED, GREY, CYAN, WHITE = ((80, 200, 80), (0, 210, 255), (60, 60, 230),
-                                         (150, 150, 150), (255, 220, 0), (255, 255, 255))
-STATE_COL = {'GO': (60, 170, 60), 'SLOW': (0, 170, 255), 'STOP': (40, 40, 220)}
-
-
-def rel_colour(p):
-    return GREEN if p >= 0.8 else YELLOW if p >= 0.5 else RED if p >= 0.25 else GREY
+PANEL_W = 400
 
 
 class Detector:
@@ -160,7 +152,7 @@ class Detector:
         boxes = dets[:, :4] / r
         area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
         boxes = boxes[np.argsort(-area)][:max_people]
-        return np.clip(boxes, 0, [w, h, w, h])
+        return np.clip(boxes, 0, [w, h, w, h]).astype(np.float32)
 
 
 class UGSRPose:
@@ -189,48 +181,7 @@ class UGSRPose:
         z = self.coef[0] * score + self.coef[1] * np.log(spread / scl[:, 1:2] + 1e-6) + self.bias
         rel = 1 / (1 + np.exp(-z))
         return dict(kp=kp, score=score, spread=spread, coarse=coarse, sel=sel, kept=kept,
-                    ref_unc=ref_unc, rel=rel, refine=refine)
-
-
-def angle(a, b, c):
-    v1, v2 = a - b, c - b
-    cos = np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2) + 1e-6)
-    return float(np.degrees(np.arccos(np.clip(cos, -1, 1))))
-
-
-def dist_to_rect(p, rect):
-    x0, y0, x1, y1 = rect
-    dx = max(x0 - p[0], 0, p[0] - x1)
-    dy = max(y0 - p[1], 0, p[1] - y1)
-    return float(np.hypot(dx, dy))
-
-
-def robot_state(out, rect, near_px):
-    """Uncertainty-aware decision, the naive decision, and the reason."""
-    state, naive, why = 'GO', 'GO', 'workspace clear'
-    rank = {'GO': 0, 'SLOW': 1, 'STOP': 2}
-    for p in range(len(out['kp'])):
-        kp, rel, spr = out['kp'][p], out['rel'][p], out['spread'][p]
-        person_near = min(dist_to_rect(kp[j], rect) for j in range(17) if rel[j] >= 0.5) \
-            if (rel >= 0.5).any() else 1e9
-        for j in WRISTS:
-            d = dist_to_rect(kp[j], rect)
-            if d == 0 and rank[naive] < 2:
-                naive = 'STOP'
-            r = DISC * spr[j]
-            if rel[j] >= 0.5 and d == 0:
-                s, w = 'STOP', f'{NAMES[j]} inside workspace'
-            elif rel[j] >= 0.25 and d <= r:
-                s, w = 'SLOW', f'{NAMES[j]} uncertain, may reach workspace'
-            elif rel[j] < 0.25 and person_near < near_px:
-                s, w = 'SLOW', f'{NAMES[j]} not visible near robot'
-            else:
-                continue
-            if rank[s] > rank[state]:
-                state, why = s, w
-    if rank[naive] > rank[state]:  # uncertainty may only add caution, never remove it
-        state, why = naive, 'wrist position inside workspace'
-    return state, naive, why
+                    ref_unc=ref_unc, rel=rel, refine=refine, box=boxes)
 
 
 def draw_person(img, out, p, show_all_discs):
@@ -265,83 +216,81 @@ def draw_person(img, out, p, show_all_discs):
                                 1, cv2.LINE_AA, tipLength=0.3)
 
 
-def text(img, s, org, scale=0.5, col=WHITE, th=1):
-    cv2.putText(img, s, org, FONT, scale, col, th, cv2.LINE_AA)
-
-
-def draw_panel(h, out, timing, state, naive, why, refine):
-    pan = np.full((max(h, 640), PANEL_W, 3), 32, np.uint8)
+def draw_panel(h, out, mode, modes, timing, state, colour, why, naive, refine):
+    pan = np.full((max(h, 720), PANEL_W, 3), 32, np.uint8)
     y = 28
     text(pan, 'UGSR-Pose  live', (14, y), 0.7, WHITE, 2)
-    y += 22
-    text(pan, 'RTMPose-s + learned selector + patch refiner', (14, y), 0.42, GREY)
-    y += 18
-    text(pan, f'refinement: {"ON (K=3 joints/person)" if refine else "OFF (RTMPose-s only)"}',
-         (14, y), 0.45, CYAN if refine else GREY)
+    text(pan, 'uncertainty-aware pose', (220, y), 0.42, GREY)
+    y += 14
+    x = 12
+    for m in modes:  # mode tabs: press 1-4
+        lab = f'{m.key} {m.name}'
+        (tw, _), _ = cv2.getTextSize(lab, FONT, 0.45, 1)
+        on = m is mode
+        cv2.rectangle(pan, (x, y), (x + tw + 12, y + 22), (200, 200, 200) if on else (70, 70, 70),
+                      -1 if on else 1)
+        text(pan, lab, (x + 6, y + 16), 0.45, (20, 20, 20) if on else (190, 190, 190))
+        x += tw + 18
+    y += 46
+    text(pan, mode.title, (14, y), 0.62, WHITE, 2)
     y += 20
-    fps = f'{timing["fps"]:5.1f} FPS   ' if timing['fps'] else ''
-    text(pan, f'{fps}detect {timing["det"]:4.1f} ms   pose+refine {timing["pose"]:4.1f} ms',
-         (14, y), 0.45)
-    y += 16
-    cv2.rectangle(pan, (12, y), (PANEL_W - 12, y + 58), STATE_COL[state], -1)
-    text(pan, f'ROBOT: {state}', (22, y + 30), 0.9, WHITE, 2)
-    text(pan, why, (22, y + 50), 0.42, WHITE)
-    y += 76
-    text(pan, f'naive monitor (position only): {naive}', (14, y), 0.45,
-         WHITE if naive == state else YELLOW)
-    y += 22
+    fps = f'{timing["fps"]:4.1f} FPS  ' if timing['fps'] else ''
+    text(pan, f'{fps}det {timing["det"]:4.1f} ms  pose {timing["pose"]:4.1f} ms  '
+              f'refine {"ON" if refine else "OFF"}', (14, y), 0.42, CYAN if refine else GREY)
+    y += 12
+    lines = wrap(why, 54)[:2]
+    bh = 44 + 17 * len(lines)
+    cv2.rectangle(pan, (12, y), (PANEL_W - 12, y + bh), colour, -1)
+    (tw, _), _ = cv2.getTextSize(state, FONT, 0.85, 2)
+    text(pan, state, (22, y + 32), 0.85 if tw < PANEL_W - 50 else 0.62, WHITE, 2)
+    for i, ln in enumerate(lines):
+        text(pan, ln, (22, y + 52 + 17 * i), 0.42, WHITE)
+    y += bh + 20
+    text(pan, f'naive (ignores uncertainty): {naive}'[:62], (14, y), 0.42,
+         YELLOW if mode.disagree else GREY)
+    y += 26
     if out is None or not len(out['kp']):
         text(pan, 'no person detected', (14, y + 10), 0.55, GREY)
-        return pan
-    p = 0
-    text(pan, f'person 1 of {len(out["kp"])}: joint reliability P(accurate)', (14, y), 0.45)
-    y += 8
-    sel = set(out['sel'][p].tolist()) if refine else set()
-    for j in range(17):
-        y += 17
-        r = float(out['rel'][p, j])
-        text(pan, NAMES[j], (14, y), 0.42, CYAN if j in sel else WHITE)
-        x0 = 112
-        cv2.rectangle(pan, (x0, y - 10), (x0 + 170, y), (60, 60, 60), -1)
-        cv2.rectangle(pan, (x0, y - 10), (x0 + int(170 * r), y), rel_colour(r), -1)
-        text(pan, f'{r * 100:3.0f}%', (x0 + 176, y), 0.42)
-        if j in sel:
-            i = out['sel'][p].tolist().index(j)
-            d = np.linalg.norm(out['kp'][p, j] - out['coarse'][p, j])
-            text(pan, f'{d:3.1f}px' if out['kept'][p, i] > 0.5 else 'kept', (x0 + 222, y), 0.4, CYAN)
-    y += 24
-    kp, rel = out['kp'][p], out['rel'][p]
-    for nm, (a, b, c) in [('L elbow', (5, 7, 9)), ('R elbow', (6, 8, 10)),
-                          ('L knee', (11, 13, 15)), ('R knee', (12, 14, 16))]:
-        ok = min(rel[a], rel[b], rel[c]) >= 0.5
-        s = f'{angle(kp[a], kp[b], kp[c]):5.0f} deg' if ok else '  unreliable'
-        text(pan, f'{nm} angle: {s}', (14, y), 0.42, WHITE if ok else GREY)
-        y += 16
-    y += 6
-    text(pan, 'cyan = refined joints (arrow 4x)   disc = 90% region', (14, y), 0.38, GREY)
-    y += 14
-    text(pan, 'grey dashed = not trusted (P < 25%)', (14, y), 0.38, GREY)
+    else:
+        mode.draw_body(pan, y, out)
+    text(pan, 'keys: 1-4 application | r refine | u discs | s screenshot | q quit',
+         (14, pan.shape[0] - 28), 0.36, GREY)
+    text(pan, f'      {mode.keys_help} | space pause', (14, pan.shape[0] - 12), 0.36, GREY)
     return pan
 
 
+def wrap(s, n):
+    words, lines, cur = s.split(), [], ''
+    for wd in words:
+        if len(cur) + len(wd) + 1 > n and cur:
+            lines.append(cur)
+            cur = wd
+        else:
+            cur = f'{cur} {wd}'.strip()
+    return lines + [cur] if cur else lines
+
+
 def frames(source):
+    """Yield (frame, still, name, t): t in seconds (real time for a webcam, video time for files)."""
     p = Path(str(source))
     if p.is_dir() or p.suffix.lower() in ('.jpg', '.jpeg', '.png', '.bmp'):
         files = sorted(f for f in (p.iterdir() if p.is_dir() else [p])
                        if f.suffix.lower() in ('.jpg', '.jpeg', '.png', '.bmp'))
-        for f in files:
-            yield cv2.imread(str(f)), True, f.stem
+        for i, f in enumerate(files):
+            yield cv2.imread(str(f)), True, f.stem, float(i)
         return
     webcam = str(source).isdigit()
     if webcam:
         cap = open_camera(int(source))
         if cap is None:
             raise SystemExit(camera_hint(source))
+        fps = None
     else:
         cap = cv2.VideoCapture(str(source))
         if not cap.isOpened():
             raise SystemExit(f'cannot open {source}')
-    fails = 0
+        fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    fails, n, t0 = 0, 0, time.monotonic()
     while True:
         ok, f = cap.read()
         if not ok or f is None:
@@ -351,13 +300,18 @@ def frames(source):
             time.sleep(0.02)
             continue
         fails = 0
-        yield (cv2.flip(f, 1) if webcam else f), False, None
+        t = time.monotonic() - t0 if webcam else n / fps
+        n += 1
+        yield (cv2.flip(f, 1) if webcam else f), False, None, t
     cap.release()
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument('--source', default='0', help='webcam index, video file, image or folder')
+    ap.add_argument('--mode', default='robot', choices=[m.name for m in MODES],
+                    help='application to start with (switch live with keys 1-4)')
+    ap.add_argument('--exercise', type=int, default=0, help='coach: 0 arm raise, 1 elbow curl, 2 squat')
     ap.add_argument('--save', default=None, help='write the annotated output (video or folder)')
     ap.add_argument('--no-display', action='store_true')
     ap.add_argument('--max-width', type=int, default=1280)
@@ -376,15 +330,17 @@ def main():
         det(warm)
         for r in (True, False):
             pose(warm, np.array([[400, 100, 700, 650]], np.float32), r)
-    refine, discs, zone, paused = True, False, args.zone, False
+    modes = [RobotMode(args.zone), CoachMode(args.exercise), CareMode(), ErgoMode()]
+    mode = next(m for m in modes if m.name == args.mode)
+    refine, discs, paused = True, False, False
     writer, fps, shot = None, 0.0, 0
     win = 'UGSR-Pose live (q to quit)'
     if not args.no_display:  # resizable window: a 13-inch MacBook screen is ~1470 points wide
         cv2.namedWindow(win, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
     sized = False
-    print('Running. Click the video window, then: q quit | r refinement | u discs | '
-          'z move workspace | s screenshot | space pause', flush=True)
-    for bgr, still, stem in frames(args.source):
+    print('Running. Click the video window, then: 1 robot | 2 coach | 3 care | 4 ergo | '
+          'r refinement | u discs | s screenshot | space pause | q quit', flush=True)
+    for bgr, still, stem, t in frames(args.source):
         if bgr is None:
             continue
         if bgr.shape[1] > args.max_width:
@@ -397,27 +353,28 @@ def main():
         out = pose(bgr[:, :, ::-1], boxes, refine) if len(boxes) else None
         t2 = time.perf_counter()
         fps = 1 / (t2 - t0) if fps == 0 else 0.9 * fps + 0.1 / (t2 - t0)
-        rect = (int(w * 0.70), int(h * 0.15), w - 8, int(h * 0.85)) if zone == 'right' else \
-            (8, int(h * 0.15), int(w * 0.30), int(h * 0.85))
-        state, naive, why = robot_state(out, rect, near_px=0.15 * w) if out else ('GO', 'GO', 'workspace clear')
+        if still:
+            for m in modes:  # unrelated photos: no history between them
+                if hasattr(m, 'reset'):
+                    m.reset()
+        state, colour, why, naive = mode.update(out, bgr.shape, t)
         vis = bgr.copy()
-        ov = vis.copy()
-        cv2.rectangle(ov, rect[:2], rect[2:], (40, 40, 200), -1)
-        vis = cv2.addWeighted(ov, 0.18, vis, 0.82, 0)
-        cv2.rectangle(vis, rect[:2], rect[2:], (40, 40, 220), 2)
-        cv2.rectangle(vis, rect[:2], (rect[0] + 190, rect[1] + 30), (40, 40, 220), -1)
-        text(vis, 'ROBOT WORKSPACE', (rect[0] + 8, rect[1] + 21), 0.55, WHITE, 2)
+        if mode.name == 'robot':  # the workspace goes under the skeleton, labels go over it
+            mode.draw_scene(vis, out)
         if out is not None:
             for p in range(len(out['kp'])):
                 draw_person(vis, out, p, discs)
+        if mode.name != 'robot':
+            mode.draw_scene(vis, out)
         timing = dict(fps=0 if still else fps, det=(t1 - t0) * 1000, pose=(t2 - t1) * 1000)
-        canvas = np.zeros((max(h, 640), w + PANEL_W, 3), np.uint8)
+        pan = draw_panel(h, out, mode, modes, timing, state, colour, why, naive, refine)
+        canvas = np.zeros((pan.shape[0], w + PANEL_W, 3), np.uint8)
         canvas[:h, :w] = vis
-        canvas[:, w:] = draw_panel(h, out, timing, state, naive, why, refine)
+        canvas[:, w:] = pan
         if args.save:
             if still:
                 Path(args.save).mkdir(parents=True, exist_ok=True)
-                cv2.imwrite(str(Path(args.save) / f'{stem}_ugsr.jpg'), canvas)
+                cv2.imwrite(str(Path(args.save) / f'{stem}_{mode.name}.jpg'), canvas)
             else:
                 if writer is None:
                     writer = cv2.VideoWriter(args.save, cv2.VideoWriter_fourcc(*'mp4v'), 20,
@@ -426,7 +383,7 @@ def main():
         if args.no_display:
             continue
         if not sized:
-            s = min(1.0, 1360 / canvas.shape[1])
+            s = min(1.0, 1360 / canvas.shape[1], 820 / canvas.shape[0])
             cv2.resizeWindow(win, int(canvas.shape[1] * s), int(canvas.shape[0] * s))
             sized = True
         cv2.imshow(win, canvas)
@@ -436,18 +393,20 @@ def main():
                 if writer:
                     writer.release()
                 return
-            if k == ord('r'):
+            if k in (ord('1'), ord('2'), ord('3'), ord('4')):
+                mode = modes[k - ord('1')]
+            elif k == ord('r'):
                 refine = not refine
             elif k == ord('u'):
                 discs = not discs
-            elif k == ord('z'):
-                zone = 'left' if zone == 'right' else 'right'
             elif k == ord('s'):
                 shot += 1
                 cv2.imwrite(f'ugsr_screenshot_{shot}.jpg', canvas)
                 print(f'saved ugsr_screenshot_{shot}.jpg')
             elif k == ord(' '):
                 paused = not paused
+            elif k != 255:
+                mode.key_press(k)
             if still or not paused:
                 break
     if writer:

@@ -6,7 +6,9 @@ Code for my MEXT research plan. A small pose model (RTMPose-s) predicts all 17 j
 estimates how uncertain each joint is, and spends extra computation **only on a few
 selected joints**.
 
-**Live demo on a Mac (webcam, CPU only):**
+**Live demo on a Mac (webcam, CPU only): four applications of one uncertainty-aware model:**
+human–robot collaboration, a home rehabilitation coach, an elderly-care fall monitor and a
+workplace ergonomics check (keys `1`–`4`).
 
 ```bash
 git clone https://github.com/tarequejosh/UGSR-Pose.git
